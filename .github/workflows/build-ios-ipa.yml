@@ -1,0 +1,71 @@
+name: Build Obscure Day iOS IPA (Unsigned)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate native iOS Xcode project
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Install CocoaPods
+        run: |
+          cd ios
+          pod install
+
+      - name: Build unsigned iOS app via xcodebuild
+        run: |
+          set -euo pipefail
+          export NODE_BINARY=$(command -v node)
+          cd ios
+          WORKSPACE=$(find . -maxdepth 1 -name "*.xcworkspace" | head -n 1)
+          PROJ=$(find . -maxdepth 1 -name "*.xcodeproj" | head -n 1)
+          SCHEME=$(xcodebuild -project "$PROJ" -list -json | jq -r '.project.schemes[0]')
+          echo "Using workspace=$WORKSPACE scheme=$SCHEME"
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$(pwd)/build" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA for Sideloadly / AltStore
+        run: |
+          set -euo pipefail
+          cd ios
+          mkdir -p Payload
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "No .app bundle found in build/Build/Products/Release-iphoneos"
+            exit 1
+          fi
+          cp -R "$APP_PATH" Payload/
+          zip -r ../ObscureDay-unsigned.ipa Payload
+
+      - name: Upload ObscureDay-unsigned.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: obscure-day-ios-ipa
+          path: ObscureDay-unsigned.ipa
