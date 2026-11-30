@@ -2,9 +2,6 @@ name: Build Obscure Day iOS IPA (Unsigned)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
 
 jobs:
   build-ios:
