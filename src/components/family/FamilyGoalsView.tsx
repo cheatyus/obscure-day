@@ -84,11 +84,26 @@ export function FamilyGoalsView({
         <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
           SUA NOVA META / INVESTIMENTO
         </Text>
+        <TextInput
+          value={title}
+          onChangeText={setTitle}
+          placeholder="Ex: Viagem, Reserva, Casa..."
+          placeholderTextColor={palette.textMuted}
+          style={[
+            styles.input,
+            {
+              color: palette.textPrimary,
+              backgroundColor: palette.bgCanvas,
+              borderColor: palette.borderSubtle,
+            },
+          ]}
+        />
         <View style={styles.row}>
           <TextInput
-            value={title}
-            onChangeText={setTitle}
-            placeholder="Ex: Viagem, Reserva, Casa..."
+            value={targetText}
+            onChangeText={setTargetText}
+            keyboardType="decimal-pad"
+            placeholder="Meta (R$)"
             placeholderTextColor={palette.textMuted}
             style={[
               styles.input,
@@ -101,15 +116,14 @@ export function FamilyGoalsView({
             ]}
           />
           <TextInput
-            value={targetText}
-            onChangeText={setTargetText}
-            keyboardType="decimal-pad"
-            placeholder="Meta R$"
+            value={deadlineText}
+            onChangeText={setDeadlineText}
+            placeholder="Prazo (ex: Dez/26)"
             placeholderTextColor={palette.textMuted}
             style={[
               styles.input,
+              styles.flex1,
               {
-                width: 108,
                 color: palette.textPrimary,
                 backgroundColor: palette.bgCanvas,
                 borderColor: palette.borderSubtle,
@@ -123,20 +137,6 @@ export function FamilyGoalsView({
             <Plus size={20} color="#FFFFFF" />
           </PressableScale>
         </View>
-        <TextInput
-          value={deadlineText}
-          onChangeText={setDeadlineText}
-          placeholder="Prazo opcional (ex: Dez/2026)"
-          placeholderTextColor={palette.textMuted}
-          style={[
-            styles.input,
-            {
-              color: palette.textPrimary,
-              backgroundColor: palette.bgCanvas,
-              borderColor: palette.borderSubtle,
-            },
-          ]}
-        />
       </View>
 
       {goals.length === 0 ? (
@@ -238,7 +238,7 @@ const styles = StyleSheet.create({
   heroVal: { fontFamily: FontFamily.extraBold, fontSize: 28, fontVariant: ['tabular-nums'] },
   subCopy: { fontFamily: FontFamily.medium, fontSize: 12 },
   row: { flexDirection: 'row', gap: 8 },
-  flex1: { flex: 1 },
+  flex1: { flex: 1, minWidth: 0 },
   input: {
     height: 44,
     borderRadius: Radii.md,

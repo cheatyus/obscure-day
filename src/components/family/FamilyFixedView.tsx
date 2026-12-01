@@ -320,7 +320,7 @@ const styles = StyleSheet.create({
   },
   typeBtnText: { fontFamily: FontFamily.bold, fontSize: 13 },
   row2: { flexDirection: 'row', gap: 8 },
-  flex1: { flex: 1 },
+  flex1: { flex: 1, minWidth: 0 },
   input: {
     height: 44,
     borderRadius: Radii.md,
