@@ -63,6 +63,36 @@ rules_version = '2';
 //   - notes: string (optional/nullable, 0..500 chars) or null
 //   - source: string (required, 'chat', 'manual', or 'recurring')
 //
+// Subcollection: families/{familyId}/goals/{goalDocId}
+// Document ID: {goalDocId} (1..160 chars, must match ^<request.auth.uid>__.+ on create)
+// Fields:
+//   - id: string (required, 1..160 chars, must equal goalDocId, immutable)
+//   - originalGoalId: string (required, 1..120 chars, immutable)
+//   - ownerUid: string (required, 1..128 chars, must equal request.auth.uid, immutable)
+//   - ownerName: string (required, 1..40 chars)
+//   - title: string (required, 1..140 chars)
+//   - targetAmount: number (required, > 0 and <= 1000000000)
+//   - currentAmount: number (required, >= 0 and <= 1000000000)
+//   - deadlineLabel: string (required, 1..60 chars)
+//   - accentColor: string (required, 4..20 chars)
+//   - updatedAt: string (required, 1..40 chars)
+//
+// Subcollection: families/{familyId}/recurringItems/{recurringDocId}
+// Document ID: {recurringDocId} (1..160 chars, must match ^<request.auth.uid>__.+ on create)
+// Fields:
+//   - id: string (required, 1..160 chars, must equal recurringDocId, immutable)
+//   - originalRecurringId: string (required, 1..120 chars, immutable)
+//   - ownerUid: string (required, 1..128 chars, must equal request.auth.uid, immutable)
+//   - ownerName: string (required, 1..40 chars)
+//   - type: string (required, 'income' or 'expense')
+//   - title: string (required, 1..140 chars)
+//   - amount: number (required, > 0 and <= 1000000000)
+//   - categoryId: string (required, 1..40 chars)
+//   - dayOfMonth: number (required, >= 1 and <= 31)
+//   - paymentMethod: string (required, 1..40 chars)
+//   - active: bool (required)
+//   - updatedAt: string (required, 1..40 chars)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -329,6 +359,67 @@ service cloud.firestore {
         data.source in ['chat', 'manual', 'recurring'];
     }
 
+    function isValidGoal(data, goalDocId) {
+      let fields = [
+        'id',
+        'originalGoalId',
+        'ownerUid',
+        'ownerName',
+        'title',
+        'targetAmount',
+        'currentAmount',
+        'deadlineLabel',
+        'accentColor',
+        'updatedAt'
+      ];
+      return hasRequiredFields(fields) &&
+        hasOnlyAllowedFields(fields) &&
+        isStringInRange(data.id, 1, 160) &&
+        data.id == goalDocId &&
+        isStringInRange(data.originalGoalId, 1, 120) &&
+        isStringInRange(data.ownerUid, 1, 128) &&
+        isStringInRange(data.ownerName, 1, 40) &&
+        isStringInRange(data.title, 1, 140) &&
+        isPositiveNumberInRange(data.targetAmount, 1000000000) &&
+        isNumberInRange(data.currentAmount, 0, 1000000000) &&
+        isStringInRange(data.deadlineLabel, 1, 60) &&
+        isStringInRange(data.accentColor, 4, 20) &&
+        isStringInRange(data.updatedAt, 1, 40);
+    }
+
+    function isValidRecurringItem(data, recurringDocId) {
+      let fields = [
+        'id',
+        'originalRecurringId',
+        'ownerUid',
+        'ownerName',
+        'type',
+        'title',
+        'amount',
+        'categoryId',
+        'dayOfMonth',
+        'paymentMethod',
+        'active',
+        'updatedAt'
+      ];
+      return hasRequiredFields(fields) &&
+        hasOnlyAllowedFields(fields) &&
+        isStringInRange(data.id, 1, 160) &&
+        data.id == recurringDocId &&
+        isStringInRange(data.originalRecurringId, 1, 120) &&
+        isStringInRange(data.ownerUid, 1, 128) &&
+        isStringInRange(data.ownerName, 1, 40) &&
+        data.type is string &&
+        data.type in ['income', 'expense'] &&
+        isStringInRange(data.title, 1, 140) &&
+        isPositiveNumberInRange(data.amount, 1000000000) &&
+        isStringInRange(data.categoryId, 1, 40) &&
+        isNumberInRange(data.dayOfMonth, 1, 31) &&
+        isStringInRange(data.paymentMethod, 1, 40) &&
+        data.active is bool &&
+        isStringInRange(data.updatedAt, 1, 40);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -405,6 +496,54 @@ service cloud.firestore {
           resource.data.ownerUid == request.auth.uid &&
           areImmutableFieldsUnchanged(['id', 'originalTxId', 'ownerUid', 'createdAt']) &&
           isValidTransaction(request.resource.data, txDocId) &&
+          request.resource.data.ownerUid == request.auth.uid;
+
+        allow delete: if isAuthenticated() &&
+          resource != null &&
+          isFamilyMember(familyId) &&
+          (resource.data.ownerUid == request.auth.uid || isFamilyCreator(familyId));
+      }
+
+      match /goals/{goalDocId} {
+        allow read: if isAuthenticated() && isFamilyMember(familyId);
+
+        allow create: if isAuthenticated() &&
+          isFamilyMember(familyId) &&
+          familyExists(familyId) &&
+          goalDocId.matches('^' + request.auth.uid + '__.+') &&
+          isValidGoal(request.resource.data, goalDocId) &&
+          request.resource.data.ownerUid == request.auth.uid;
+
+        allow update: if isAuthenticated() &&
+          resource != null &&
+          isFamilyMember(familyId) &&
+          resource.data.ownerUid == request.auth.uid &&
+          areImmutableFieldsUnchanged(['id', 'originalGoalId', 'ownerUid']) &&
+          isValidGoal(request.resource.data, goalDocId) &&
+          request.resource.data.ownerUid == request.auth.uid;
+
+        allow delete: if isAuthenticated() &&
+          resource != null &&
+          isFamilyMember(familyId) &&
+          (resource.data.ownerUid == request.auth.uid || isFamilyCreator(familyId));
+      }
+
+      match /recurringItems/{recurringDocId} {
+        allow read: if isAuthenticated() && isFamilyMember(familyId);
+
+        allow create: if isAuthenticated() &&
+          isFamilyMember(familyId) &&
+          familyExists(familyId) &&
+          recurringDocId.matches('^' + request.auth.uid + '__.+') &&
+          isValidRecurringItem(request.resource.data, recurringDocId) &&
+          request.resource.data.ownerUid == request.auth.uid;
+
+        allow update: if isAuthenticated() &&
+          resource != null &&
+          isFamilyMember(familyId) &&
+          resource.data.ownerUid == request.auth.uid &&
+          areImmutableFieldsUnchanged(['id', 'originalRecurringId', 'ownerUid']) &&
+          isValidRecurringItem(request.resource.data, recurringDocId) &&
           request.resource.data.ownerUid == request.auth.uid;
 
         allow delete: if isAuthenticated() &&

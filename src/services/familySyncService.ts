@@ -13,11 +13,15 @@ import {
 } from 'firebase/firestore';
 import type {
   AppStoreSnapshot,
+  FamilyGoal,
   FamilyInvitePreview,
   FamilyLocalMembership,
   FamilyMember,
+  FamilyRecurringItem,
   FamilyTransaction,
+  GoalItem,
   InstallmentInfo,
+  RecurringItem,
   Transaction,
 } from '@/types/finance';
 import { sanitizeExternalUrl, toLocalDateISO } from '@/utils/formatters';
@@ -132,6 +136,124 @@ export function buildFamilyTxDocId(ownerUid: string, originalTxId: string): stri
   return `${ownerUid}__${safeOriginal}`.slice(0, 160);
 }
 
+export function buildFamilyGoalDocId(ownerUid: string, originalGoalId: string): string {
+  const safeOriginal = originalGoalId.replace(/\//g, '_').slice(0, 120) || 'goal';
+  return `${ownerUid}__${safeOriginal}`.slice(0, 160);
+}
+
+export function buildFamilyRecurringDocId(ownerUid: string, originalRecurringId: string): string {
+  const safeOriginal = originalRecurringId.replace(/\//g, '_').slice(0, 120) || 'rec';
+  return `${ownerUid}__${safeOriginal}`.slice(0, 160);
+}
+
+interface FirestoreGoalDoc {
+  id: string;
+  originalGoalId: string;
+  ownerUid: string;
+  ownerName: string;
+  title: string;
+  targetAmount: number;
+  currentAmount: number;
+  deadlineLabel: string;
+  accentColor: string;
+  updatedAt: string;
+}
+
+interface FirestoreRecurringDoc {
+  id: string;
+  originalRecurringId: string;
+  ownerUid: string;
+  ownerName: string;
+  type: 'income' | 'expense';
+  title: string;
+  amount: number;
+  categoryId: string;
+  dayOfMonth: number;
+  paymentMethod: string;
+  active: boolean;
+  updatedAt: string;
+}
+
+function toFirestoreGoal(
+  ownerUid: string,
+  ownerName: string,
+  goal: GoalItem,
+): FirestoreGoalDoc | null {
+  if (!Number.isFinite(goal.targetAmount) || goal.targetAmount <= 0) return null;
+  const originalGoalId = goal.id.replace(/\//g, '_').slice(0, 120);
+  if (!originalGoalId) return null;
+
+  return {
+    id: buildFamilyGoalDocId(ownerUid, originalGoalId),
+    originalGoalId,
+    ownerUid,
+    ownerName: clampStr(ownerName, 'Membro', 40),
+    title: clampStr(goal.title, 'Meta', 140),
+    targetAmount: clampNum(goal.targetAmount, 0.01, 1000000000),
+    currentAmount: clampNum(goal.currentAmount, 0, 1000000000),
+    deadlineLabel: clampStr(goal.deadlineLabel, 'Sem prazo', 60),
+    accentColor: clampStr(goal.accentColor, '#2CA622', 20),
+    updatedAt: clampIso(new Date().toISOString()),
+  };
+}
+
+function fromFirestoreGoal(raw: FirestoreGoalDoc): FamilyGoal {
+  return {
+    id: raw.originalGoalId || raw.id,
+    originalGoalId: raw.originalGoalId || raw.id,
+    ownerUid: raw.ownerUid,
+    ownerName: raw.ownerName || 'Membro',
+    title: raw.title,
+    targetAmount: raw.targetAmount,
+    currentAmount: raw.currentAmount,
+    deadlineLabel: raw.deadlineLabel || 'Sem prazo',
+    accentColor: raw.accentColor || '#2CA622',
+    updatedAt: raw.updatedAt || new Date().toISOString(),
+  };
+}
+
+function toFirestoreRecurring(
+  ownerUid: string,
+  ownerName: string,
+  item: RecurringItem,
+): FirestoreRecurringDoc | null {
+  if (!Number.isFinite(item.amount) || item.amount <= 0) return null;
+  const originalRecurringId = item.id.replace(/\//g, '_').slice(0, 120);
+  if (!originalRecurringId) return null;
+
+  return {
+    id: buildFamilyRecurringDocId(ownerUid, originalRecurringId),
+    originalRecurringId,
+    ownerUid,
+    ownerName: clampStr(ownerName, 'Membro', 40),
+    type: item.type === 'income' ? 'income' : 'expense',
+    title: clampStr(item.title, 'Fixo', 140),
+    amount: clampNum(item.amount, 0.01, 1000000000),
+    categoryId: clampStr(item.categoryId, 'outros', 40),
+    dayOfMonth: Math.round(clampNum(item.dayOfMonth, 1, 31)),
+    paymentMethod: clampStr(item.paymentMethod, 'Pix', 40),
+    active: Boolean(item.active),
+    updatedAt: clampIso(new Date().toISOString()),
+  };
+}
+
+function fromFirestoreRecurring(raw: FirestoreRecurringDoc): FamilyRecurringItem {
+  return {
+    id: raw.originalRecurringId || raw.id,
+    originalRecurringId: raw.originalRecurringId || raw.id,
+    ownerUid: raw.ownerUid,
+    ownerName: raw.ownerName || 'Membro',
+    type: raw.type === 'income' ? 'income' : 'expense',
+    title: raw.title,
+    amount: raw.amount,
+    categoryId: (raw.categoryId || 'outros') as RecurringItem['categoryId'],
+    dayOfMonth: raw.dayOfMonth || 1,
+    paymentMethod: raw.paymentMethod || 'Pix',
+    active: Boolean(raw.active),
+    updatedAt: raw.updatedAt || new Date().toISOString(),
+  };
+}
+
 function toFirestoreTransaction(
   ownerUid: string,
   ownerName: string,
@@ -198,25 +320,66 @@ function fromFirestoreTransaction(raw: FirestoreTransactionDoc): FamilyTransacti
   };
 }
 
-async function uploadTransactionsInBatches(
+async function writeDocsInBatches<T extends { id: string }>(
   familyId: string,
-  ownerUid: string,
-  ownerName: string,
-  transactions: Transaction[],
+  subcollection: 'transactions' | 'goals' | 'recurringItems',
+  docs: T[],
 ): Promise<void> {
+  if (docs.length === 0) return;
   const db = getFirestoreDb();
-  const docs = transactions
-    .map((tx) => toFirestoreTransaction(ownerUid, ownerName, tx))
-    .filter((d): d is FirestoreTransactionDoc => d !== null);
-
   for (let i = 0; i < docs.length; i += MAX_BATCH_WRITES) {
     const chunk = docs.slice(i, i + MAX_BATCH_WRITES);
     const batch = writeBatch(db);
     for (const payload of chunk) {
-      batch.set(doc(db, 'families', familyId, 'transactions', payload.id), payload);
+      batch.set(doc(db, 'families', familyId, subcollection, payload.id), payload);
     }
     await batch.commit();
   }
+}
+
+async function pruneStaleOwnedDocs(
+  familyId: string,
+  subcollection: 'transactions' | 'goals' | 'recurringItems',
+  ownerUid: string,
+  keepDocIds: Set<string> | null,
+): Promise<void> {
+  const db = getFirestoreDb();
+  const col = collection(db, 'families', familyId, subcollection);
+  const ownedSnap = await getDocs(query(col, where('ownerUid', '==', ownerUid)));
+  const staleRefs = keepDocIds
+    ? ownedSnap.docs.filter((d) => !keepDocIds.has(d.id)).map((d) => d.ref)
+    : ownedSnap.docs.map((d) => d.ref);
+
+  for (let i = 0; i < staleRefs.length; i += MAX_BATCH_WRITES) {
+    const batch = writeBatch(db);
+    for (const ref of staleRefs.slice(i, i + MAX_BATCH_WRITES)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+}
+
+async function uploadSnapshotCollections(
+  familyId: string,
+  ownerUid: string,
+  ownerName: string,
+  snapshot: AppStoreSnapshot,
+): Promise<void> {
+  const txDocs = snapshot.transactions
+    .map((tx) => toFirestoreTransaction(ownerUid, ownerName, tx))
+    .filter((d): d is FirestoreTransactionDoc => d !== null);
+  const goalDocs = snapshot.goals
+    .map((g) => toFirestoreGoal(ownerUid, ownerName, g))
+    .filter((d): d is FirestoreGoalDoc => d !== null);
+  const recurringDocs = snapshot.recurringItems
+    .map((r) => toFirestoreRecurring(ownerUid, ownerName, r))
+    .filter((d): d is FirestoreRecurringDoc => d !== null);
+
+  await Promise.all([
+    writeDocsInBatches(familyId, 'transactions', txDocs),
+    writeDocsInBatches(familyId, 'goals', goalDocs),
+    writeDocsInBatches(familyId, 'recurringItems', recurringDocs),
+  ]);
 }
 
 export async function createFamilyInCloud(params: {
@@ -262,15 +425,8 @@ export async function createFamilyInCloud(params: {
   );
   await batch.commit();
 
-  // Batch 2 pushes existing personal transactions after membership exists
-  if (params.snapshot.transactions.length > 0) {
-    await uploadTransactionsInBatches(
-      familyId,
-      uid,
-      cleanMemberName,
-      params.snapshot.transactions,
-    );
-  }
+  // Batch 2 pushes existing personal transactions, goals, and fixos after membership exists
+  await uploadSnapshotCollections(familyId, uid, cleanMemberName, params.snapshot);
 
   return {
     uid,
@@ -347,14 +503,7 @@ export async function joinFamilyByInvite(params: {
       recurringExpenseTotal: stats.recurringExpenseTotal,
       recurringIncomeTotal: stats.recurringIncomeTotal,
     });
-    if (params.snapshot.transactions.length > 0) {
-      await uploadTransactionsInBatches(
-        invite.familyId,
-        uid,
-        cleanMemberName,
-        params.snapshot.transactions,
-      );
-    }
+    await uploadSnapshotCollections(invite.familyId, uid, cleanMemberName, params.snapshot);
     return {
       uid,
       membership: {
@@ -379,14 +528,7 @@ export async function joinFamilyByInvite(params: {
     ),
   );
 
-  if (params.snapshot.transactions.length > 0) {
-    await uploadTransactionsInBatches(
-      invite.familyId,
-      uid,
-      cleanMemberName,
-      params.snapshot.transactions,
-    );
-  }
+  await uploadSnapshotCollections(invite.familyId, uid, cleanMemberName, params.snapshot);
 
   return {
     uid,
@@ -445,31 +587,21 @@ export async function syncMemberAndTransactions(
     });
   }
 
-  // Upsert all current local transactions and prune docs owned by this UID that were deleted locally
-  const localDocIds = new Set(
-    snapshot.transactions.map((tx) => buildFamilyTxDocId(uid, tx.id)),
+  // Upsert all current local transactions, goals, and fixos and prune deleted ones
+  const ownerName = clampStr(snapshot.preferences.userName, 'Você', 40);
+  const localTxIds = new Set(snapshot.transactions.map((tx) => buildFamilyTxDocId(uid, tx.id)));
+  const localGoalIds = new Set(snapshot.goals.map((g) => buildFamilyGoalDocId(uid, g.id)));
+  const localRecIds = new Set(
+    snapshot.recurringItems.map((r) => buildFamilyRecurringDocId(uid, r.id)),
   );
 
-  const txCol = collection(db, 'families', membership.familyId, 'transactions');
-  const existingOwnedSnap = await getDocs(query(txCol, where('ownerUid', '==', uid)));
-  const staleRefs = existingOwnedSnap.docs.filter((d) => !localDocIds.has(d.id)).map((d) => d.ref);
+  await Promise.all([
+    pruneStaleOwnedDocs(membership.familyId, 'transactions', uid, localTxIds),
+    pruneStaleOwnedDocs(membership.familyId, 'goals', uid, localGoalIds),
+    pruneStaleOwnedDocs(membership.familyId, 'recurringItems', uid, localRecIds),
+  ]);
 
-  for (let i = 0; i < staleRefs.length; i += MAX_BATCH_WRITES) {
-    const batch = writeBatch(db);
-    for (const ref of staleRefs.slice(i, i + MAX_BATCH_WRITES)) {
-      batch.delete(ref);
-    }
-    await batch.commit();
-  }
-
-  if (snapshot.transactions.length > 0) {
-    await uploadTransactionsInBatches(
-      membership.familyId,
-      uid,
-      clampStr(snapshot.preferences.userName, 'Você', 40),
-      snapshot.transactions,
-    );
-  }
+  await uploadSnapshotCollections(membership.familyId, uid, ownerName, snapshot);
 }
 
 export async function syncMemberSummaryOnly(
@@ -525,6 +657,50 @@ export async function deleteSyncedTransactionByLocalId(
   await deleteDoc(doc(db, 'families', familyId, 'transactions', docId));
 }
 
+export async function upsertSyncedGoal(
+  familyId: string,
+  ownerName: string,
+  goal: GoalItem,
+): Promise<void> {
+  const uid = await ensureSignedInUid();
+  const payload = toFirestoreGoal(uid, ownerName, goal);
+  if (!payload) return;
+  const db = getFirestoreDb();
+  await setDoc(doc(db, 'families', familyId, 'goals', payload.id), payload);
+}
+
+export async function deleteSyncedGoalByLocalId(
+  familyId: string,
+  localGoalId: string,
+): Promise<void> {
+  const uid = await ensureSignedInUid();
+  const db = getFirestoreDb();
+  const docId = buildFamilyGoalDocId(uid, localGoalId);
+  await deleteDoc(doc(db, 'families', familyId, 'goals', docId));
+}
+
+export async function upsertSyncedRecurringItem(
+  familyId: string,
+  ownerName: string,
+  item: RecurringItem,
+): Promise<void> {
+  const uid = await ensureSignedInUid();
+  const payload = toFirestoreRecurring(uid, ownerName, item);
+  if (!payload) return;
+  const db = getFirestoreDb();
+  await setDoc(doc(db, 'families', familyId, 'recurringItems', payload.id), payload);
+}
+
+export async function deleteSyncedRecurringByLocalId(
+  familyId: string,
+  localRecurringId: string,
+): Promise<void> {
+  const uid = await ensureSignedInUid();
+  const db = getFirestoreDb();
+  const docId = buildFamilyRecurringDocId(uid, localRecurringId);
+  await deleteDoc(doc(db, 'families', familyId, 'recurringItems', docId));
+}
+
 export async function regenerateFamilyInviteInCloud(
   membership: FamilyLocalMembership,
   inviterName: string,
@@ -561,16 +737,12 @@ export async function leaveFamilyInCloud(familyId: string): Promise<void> {
   const uid = await ensureSignedInUid();
   const db = getFirestoreDb();
 
-  // Delete own synced transactions while still an active member
-  const txCol = collection(db, 'families', familyId, 'transactions');
-  const ownedSnap = await getDocs(query(txCol, where('ownerUid', '==', uid)));
-  for (let i = 0; i < ownedSnap.docs.length; i += MAX_BATCH_WRITES) {
-    const batch = writeBatch(db);
-    for (const d of ownedSnap.docs.slice(i, i + MAX_BATCH_WRITES)) {
-      batch.delete(d.ref);
-    }
-    await batch.commit();
-  }
+  // Delete own synced collections while still an active member
+  await Promise.all([
+    pruneStaleOwnedDocs(familyId, 'transactions', uid, null),
+    pruneStaleOwnedDocs(familyId, 'goals', uid, null),
+    pruneStaleOwnedDocs(familyId, 'recurringItems', uid, null),
+  ]);
 
   await deleteDoc(doc(db, 'families', familyId, 'members', uid));
 }
@@ -580,6 +752,8 @@ export function subscribeToFamily(
   callbacks: {
     onMembers: (members: FamilyMember[]) => void;
     onTransactions: (transactions: FamilyTransaction[]) => void;
+    onGoals: (goals: FamilyGoal[]) => void;
+    onRecurringItems: (items: FamilyRecurringItem[]) => void;
     onError: (err: Error) => void;
   },
 ): () => void {
@@ -605,8 +779,30 @@ export function subscribeToFamily(
     (err) => callbacks.onError(err),
   );
 
+  const unsubGoals = onSnapshot(
+    collection(db, 'families', familyId, 'goals'),
+    (snap) => {
+      const list = snap.docs.map((d) => fromFirestoreGoal(d.data() as FirestoreGoalDoc));
+      callbacks.onGoals(list);
+    },
+    (err) => callbacks.onError(err),
+  );
+
+  const unsubRecurring = onSnapshot(
+    collection(db, 'families', familyId, 'recurringItems'),
+    (snap) => {
+      const list = snap.docs.map((d) =>
+        fromFirestoreRecurring(d.data() as FirestoreRecurringDoc),
+      );
+      callbacks.onRecurringItems(list);
+    },
+    (err) => callbacks.onError(err),
+  );
+
   return () => {
     unsubMembers();
     unsubTxs();
+    unsubGoals();
+    unsubRecurring();
   };
 }

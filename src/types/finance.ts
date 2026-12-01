@@ -155,9 +155,24 @@ export interface FamilyTransaction extends Transaction {
   updatedAt: string;
 }
 
+export interface FamilyGoal extends GoalItem {
+  originalGoalId: string;
+  ownerUid: string;
+  ownerName: string;
+  updatedAt: string;
+}
+
+export interface FamilyRecurringItem extends RecurringItem {
+  originalRecurringId: string;
+  ownerUid: string;
+  ownerName: string;
+  updatedAt: string;
+}
+
 export interface AppStoreSnapshot {
   transactions: Transaction[];
   chatMessages: ChatMessage[];
+  familyChatMessages?: ChatMessage[];
   recurringItems: RecurringItem[];
   goals: GoalItem[];
   paymentMethods: PaymentMethodItem[];

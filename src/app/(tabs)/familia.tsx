@@ -1,15 +1,23 @@
 import {
+  BarChart2,
   Calendar,
   Check,
   ChevronDown,
   Copy,
+  CreditCard,
   ExternalLink,
+  LayoutGrid,
   Link2,
   LogOut,
+  MessageCircle,
   Plus,
+  ReceiptText,
   RefreshCw,
+  Repeat,
   Share2,
   ShieldCheck,
+  Tag,
+  Target,
   UserPlus,
   Users,
   X,
@@ -30,10 +38,19 @@ import {
   View,
 } from 'react-native';
 import { AppHeader } from '@/components/AppHeader';
-import { DonutChart } from '@/components/DonutChart';
 import { PressableScale } from '@/components/PressableScale';
 import { TransactionEditModal } from '@/components/TransactionEditModal';
-import { TransactionRow } from '@/components/TransactionRow';
+import { FamilyAnalyticsView } from '@/components/family/FamilyAnalyticsView';
+import { FamilyCategoriesView } from '@/components/family/FamilyCategoriesView';
+import { FamilyChatView } from '@/components/family/FamilyChatView';
+import { FamilyFixedView } from '@/components/family/FamilyFixedView';
+import { FamilyGoalsView } from '@/components/family/FamilyGoalsView';
+import {
+  FamilyHistoryView,
+  type FamilyHistoryFilter,
+} from '@/components/family/FamilyHistoryView';
+import { FamilyInstallmentsView } from '@/components/family/FamilyInstallmentsView';
+import { FamilyOverviewView } from '@/components/family/FamilyOverviewView';
 import { FontFamily, Radii } from '@/constants/theme';
 import { useFinance } from '@/context/FinanceContext';
 import { getCategoryMeta } from '@/data/categories';
@@ -49,10 +66,9 @@ import type {
   FamilyTransaction,
   PeriodFilter,
   Transaction,
+  TransactionType,
 } from '@/types/finance';
 import {
-  formatBRL,
-  formatPercent,
   formatShortDateBR,
   formatSignedBRL,
   pluralizePt,
@@ -66,7 +82,30 @@ const PERIOD_LABELS: Record<PeriodFilter, string> = {
   all: 'Todo o período',
 };
 
-type ScopeTypeFilter = 'all' | 'income' | 'expense';
+type FamilySectionId =
+  | 'overview'
+  | 'chat'
+  | 'history'
+  | 'analytics'
+  | 'fixed'
+  | 'goals'
+  | 'categories'
+  | 'installments';
+
+const FAMILY_SECTIONS: Array<{
+  id: FamilySectionId;
+  label: string;
+  Icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>;
+}> = [
+  { id: 'overview', label: 'Visão Geral', Icon: LayoutGrid },
+  { id: 'chat', label: 'Chat IA', Icon: MessageCircle },
+  { id: 'history', label: 'Histórico', Icon: ReceiptText },
+  { id: 'analytics', label: 'Análises', Icon: BarChart2 },
+  { id: 'fixed', label: 'Fixos', Icon: Repeat },
+  { id: 'goals', label: 'Metas', Icon: Target },
+  { id: 'categories', label: 'Categorias', Icon: Tag },
+  { id: 'installments', label: 'Parcelamentos', Icon: CreditCard },
+];
 
 export default function FamiliaScreen() {
   const {
@@ -77,6 +116,8 @@ export default function FamiliaScreen() {
     currentUid,
     familyMembers,
     familyTransactions,
+    familyGoals,
+    familyRecurringItems,
     familySyncStatus,
     familyError,
     pendingInviteCode,
@@ -101,15 +142,17 @@ export default function FamiliaScreen() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [noticeText, setNoticeText] = useState<string | null>(null);
 
-  // Dashboard states
+  // Dashboard navigation & filter states
+  const [activeSection, setActiveSection] = useState<FamilySectionId>('overview');
   const [selectedMemberUid, setSelectedMemberUid] = useState<string | 'all'>('all');
-  const [typeFilter, setTypeFilter] = useState<ScopeTypeFilter>('all');
+  const [historyFilter, setHistoryFilter] = useState<FamilyHistoryFilter>('all');
+  const [historyCategoryId, setHistoryCategoryId] = useState<CategoryId | null>(null);
   const [periodMenuOpen, setPeriodMenuOpen] = useState(false);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId | null>(null);
-  const [inviteBoxExpanded, setInviteBoxExpanded] = useState(true);
+  const [inviteBoxExpanded, setInviteBoxExpanded] = useState(false);
 
   // Modals
   const [editingOwnTx, setEditingOwnTx] = useState<Transaction | null>(null);
+  const [modalDefaultType, setModalDefaultType] = useState<TransactionType>('expense');
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [viewingPartnerTx, setViewingPartnerTx] = useState<FamilyTransaction | null>(null);
 
@@ -118,6 +161,12 @@ export default function FamiliaScreen() {
       prev === 'Você' && snapshot.preferences.userName ? snapshot.preferences.userName : prev,
     );
   }, [snapshot.preferences.userName]);
+
+  useEffect(() => {
+    if (family && familyMembers.length <= 1) {
+      setInviteBoxExpanded(true);
+    }
+  }, [family, familyMembers.length]);
 
   useEffect(() => {
     if (!noticeText) return;
@@ -170,8 +219,16 @@ export default function FamiliaScreen() {
 
   const familyMetrics = useMemo(
     () =>
-      computeFamilyMetrics(familyMembers, familyTransactions, period, selectedMemberUid),
-    [familyMembers, familyTransactions, period, selectedMemberUid],
+      computeFamilyMetrics(
+        familyMembers,
+        familyTransactions,
+        period,
+        selectedMemberUid,
+        new Date(),
+        familyGoals,
+        familyRecurringItems,
+      ),
+    [familyMembers, familyTransactions, period, selectedMemberUid, familyGoals, familyRecurringItems],
   );
 
   const memberColorMap = useMemo(() => {
@@ -182,14 +239,14 @@ export default function FamiliaScreen() {
     return map;
   }, [familyMetrics.memberSummaries]);
 
-  const scopedTxs = useMemo(() => {
-    return familyMetrics.scopedMetrics.filteredAll.filter((tx) => {
-      if (typeFilter === 'income' && tx.type !== 'income') return false;
-      if (typeFilter === 'expense' && tx.type !== 'expense') return false;
-      if (selectedCategoryId && tx.categoryId !== selectedCategoryId) return false;
-      return true;
-    });
-  }, [familyMetrics.scopedMetrics.filteredAll, typeFilter, selectedCategoryId]);
+  const allScopedTxsSorted = useMemo(() => {
+    return familyTransactions
+      .filter((tx) => selectedMemberUid === 'all' || tx.ownerUid === selectedMemberUid)
+      .sort((a, b) => {
+        if (a.dateISO !== b.dateISO) return a.dateISO < b.dateISO ? 1 : -1;
+        return a.createdAt < b.createdAt ? 1 : -1;
+      });
+  }, [familyTransactions, selectedMemberUid]);
 
   const activeScopeName = useMemo(() => {
     if (selectedMemberUid === 'all') return 'Todos juntos';
@@ -318,11 +375,18 @@ export default function FamiliaScreen() {
       const localMatch = snapshot.transactions.find((t) => t.id === tx.originalTxId);
       if (localMatch) {
         setEditingOwnTx(localMatch);
+        setModalDefaultType(localMatch.type);
         setEditModalVisible(true);
         return;
       }
     }
     setViewingPartnerTx(tx);
+  };
+
+  const openNewTx = (defaultType: TransactionType = 'expense') => {
+    setEditingOwnTx(null);
+    setModalDefaultType(defaultType);
+    setEditModalVisible(true);
   };
 
   const syncLabel =
@@ -341,6 +405,271 @@ export default function FamiliaScreen() {
         ? palette.brandCoralText
         : palette.textSecondary;
 
+  const renderFamilyControlsBlock = (showPeriodDropdown: boolean) => (
+    <View style={styles.controlsBlock}>
+      {/* Member Scope Switcher */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.memberChipsRow}>
+        <PressableScale
+          onPress={() => setSelectedMemberUid('all')}
+          style={[
+            styles.memberChip,
+            {
+              backgroundColor:
+                selectedMemberUid === 'all' ? palette.brandGreen : palette.bgSurface,
+              borderColor:
+                selectedMemberUid === 'all' ? palette.brandGreen : palette.borderSubtle,
+            },
+          ]}>
+          <Users
+            size={14}
+            color={selectedMemberUid === 'all' ? '#FFFFFF' : palette.textSecondary}
+          />
+          <Text
+            style={[
+              styles.memberChipText,
+              { color: selectedMemberUid === 'all' ? '#FFFFFF' : palette.textPrimary },
+            ]}>
+            Todos juntos ({familyMetrics.memberSummaries.length || 1})
+          </Text>
+        </PressableScale>
+
+        {familyMetrics.memberSummaries.map((m) => {
+          const active = selectedMemberUid === m.uid;
+          const isSelf = currentUid === m.uid;
+          return (
+            <PressableScale
+              key={m.uid}
+              onPress={() => setSelectedMemberUid(m.uid)}
+              style={[
+                styles.memberChip,
+                {
+                  backgroundColor: active ? palette.brandGreen : palette.bgSurface,
+                  borderColor: active ? palette.brandGreen : palette.borderSubtle,
+                },
+              ]}>
+              <View
+                style={[
+                  styles.memberChipDot,
+                  { backgroundColor: active ? '#FFFFFF' : m.accentColor },
+                ]}
+              />
+              <Text
+                style={[
+                  styles.memberChipText,
+                  { color: active ? '#FFFFFF' : palette.textPrimary },
+                ]}>
+                {m.name}
+                {isSelf ? ' (você)' : ''}
+              </Text>
+            </PressableScale>
+          );
+        })}
+      </ScrollView>
+
+      {/* Sub-Module Tabs (Mirrors entire Solo App inside Família) */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.sectionTabsRow}>
+        {FAMILY_SECTIONS.map(({ id, label, Icon }) => {
+          const active = activeSection === id;
+          return (
+            <PressableScale
+              key={id}
+              onPress={() => {
+                setPeriodMenuOpen(false);
+                setActiveSection(id);
+              }}
+              style={[
+                styles.sectionTabPill,
+                {
+                  backgroundColor: active ? palette.brandForest : palette.bgSurface,
+                  borderColor: active ? palette.brandForest : palette.borderSubtle,
+                },
+              ]}>
+              <Icon
+                size={14}
+                color={active ? '#FFFFFF' : palette.textSecondary}
+                strokeWidth={2.1}
+              />
+              <Text
+                style={[
+                  styles.sectionTabText,
+                  { color: active ? '#FFFFFF' : palette.textPrimary },
+                ]}>
+                {label}
+              </Text>
+            </PressableScale>
+          );
+        })}
+      </ScrollView>
+
+      {showPeriodDropdown ? (
+        <View style={styles.periodWrap}>
+          <PressableScale
+            onPress={() => setPeriodMenuOpen((o) => !o)}
+            style={[
+              styles.periodPill,
+              { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`Filtrar período: ${PERIOD_LABELS[period]}`}>
+            <Calendar size={15} color={palette.textSecondary} />
+            <Text style={[styles.periodText, { color: palette.textPrimary }]}>
+              {PERIOD_LABELS[period]}
+            </Text>
+            <ChevronDown size={15} color={palette.textSecondary} />
+          </PressableScale>
+
+          {periodMenuOpen ? (
+            <View
+              style={[
+                styles.periodDropdown,
+                { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+              ]}>
+              {(Object.keys(PERIOD_LABELS) as PeriodFilter[]).map((key) => {
+                const selected = key === period;
+                return (
+                  <Pressable
+                    key={key}
+                    onPress={() => {
+                      setPeriod(key);
+                      setPeriodMenuOpen(false);
+                    }}
+                    style={[
+                      styles.periodOption,
+                      selected && { backgroundColor: palette.brandGreenSoft },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.periodOptionText,
+                        {
+                          color: selected ? palette.brandGreenText : palette.textPrimary,
+                          fontFamily: selected ? FontFamily.bold : FontFamily.medium,
+                        },
+                      ]}>
+                      {PERIOD_LABELS[key]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const renderFamilyHeaderCard = () => {
+    if (!family) return null;
+    return (
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+        ]}>
+        <View style={styles.rowBetween}>
+          <View style={styles.famHeaderLeft}>
+            <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>
+              {family.familyName}
+            </Text>
+            <View style={styles.syncMetaRow}>
+              <View style={[styles.syncDot, { backgroundColor: syncColor }]} />
+              <Text style={[styles.syncLabel, { color: syncColor }]}>{syncLabel}</Text>
+              <Text style={[styles.syncLabel, { color: palette.textMuted }]}>
+                • {pluralizePt(familyMembers.length || 1, 'membro', 'membros')}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.headerActions}>
+            <PressableScale
+              onPress={() => void syncFamilyNow()}
+              accessibilityLabel="Sincronizar família agora"
+              style={[
+                styles.smallIconBtn,
+                { backgroundColor: palette.bgSubtle, borderColor: palette.borderSubtle },
+              ]}>
+              <RefreshCw size={15} color={palette.textPrimary} />
+            </PressableScale>
+            <PressableScale
+              onPress={() => setInviteBoxExpanded((v) => !v)}
+              accessibilityLabel="Mostrar ou ocultar link de convite"
+              style={[
+                styles.smallIconBtn,
+                {
+                  backgroundColor: inviteBoxExpanded ? palette.brandGreenSoft : palette.bgSubtle,
+                  borderColor: inviteBoxExpanded ? palette.brandGreen : palette.borderSubtle,
+                },
+              ]}>
+              <UserPlus size={15} color={palette.brandGreenText} />
+            </PressableScale>
+          </View>
+        </View>
+
+        {inviteBoxExpanded ? (
+          <View
+            style={[
+              styles.inviteDrawer,
+              { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+            ]}>
+            <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
+              LINK DE INVITE (WEB, APK E IPA)
+            </Text>
+            <Text selectable numberOfLines={2} style={[styles.inviteUrlText, { color: palette.textPrimary }]}>
+              {webInviteUrl}
+            </Text>
+            <Text selectable style={[styles.codeText, { color: palette.textMuted }]}>
+              Código direto no app: {family.inviteCode}
+            </Text>
+
+            <View style={styles.inviteBtnRow}>
+              <PressableScale
+                onPress={() => void handleCopyInvite()}
+                style={[styles.inviteActionBtn, { backgroundColor: palette.brandGreen }]}>
+                <Copy size={14} color="#FFFFFF" />
+                <Text style={styles.inviteActionText}>Copiar link</Text>
+              </PressableScale>
+              <PressableScale
+                onPress={() => void handleShareInvite()}
+                style={[styles.inviteActionBtn, { backgroundColor: palette.bgSubtle }]}>
+                <Share2 size={14} color={palette.textPrimary} />
+                <Text style={[styles.inviteActionAltText, { color: palette.textPrimary }]}>
+                  Convidar
+                </Text>
+              </PressableScale>
+            </View>
+
+            <View style={styles.inviteFooterRow}>
+              {family.role === 'owner' ? (
+                <PressableScale
+                  onPress={() => void handleRegenerateInvite()}
+                  disabled={submittingAction}>
+                  <Text style={[styles.textAction, { color: palette.textSecondary }]}>
+                    Gerar novo link
+                  </Text>
+                </PressableScale>
+              ) : (
+                <View />
+              )}
+              <PressableScale onPress={handleLeaveFamily}>
+                <View style={styles.leaveRow}>
+                  <LogOut size={13} color={palette.brandCoralText} />
+                  <Text style={[styles.textAction, { color: palette.brandCoralText }]}>
+                    Sair da família
+                  </Text>
+                </View>
+              </PressableScale>
+            </View>
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
   return (
     <View style={[styles.screen, { backgroundColor: palette.bgCanvas }]}>
       <AppHeader
@@ -348,10 +677,7 @@ export default function FamiliaScreen() {
         rightSlot={
           family ? (
             <PressableScale
-              onPress={() => {
-                setEditingOwnTx(null);
-                setEditModalVisible(true);
-              }}
+              onPress={() => openNewTx('expense')}
               accessibilityLabel="Adicionar lançamento na família"
               style={[styles.headerPlusBtn, { backgroundColor: palette.brandGreen }]}>
               <Plus size={20} color="#FFFFFF" strokeWidth={2.3} />
@@ -360,106 +686,211 @@ export default function FamiliaScreen() {
         }
       />
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}>
-        <View style={styles.maxCol}>
-          {noticeText ? (
-            <View
-              style={[
-                styles.banner,
-                { backgroundColor: palette.brandGreenSoft, borderColor: palette.brandGreen },
-              ]}>
-              <Check size={16} color={palette.brandGreenText} />
-              <Text style={[styles.bannerText, { color: palette.brandGreenText }]}>
-                {noticeText}
-              </Text>
-            </View>
-          ) : null}
-
-          {actionError || familyError ? (
-            <View
-              style={[
-                styles.banner,
-                { backgroundColor: palette.brandCoralSoft, borderColor: palette.brandCoral },
-              ]}>
-              <X size={16} color={palette.brandCoralText} />
-              <Text style={[styles.bannerText, { color: palette.brandCoralText }]}>
-                {actionError || familyError}
-              </Text>
-            </View>
-          ) : null}
-
-          {/* Pending Invite Acceptance Card (works both before joining or switching invite) */}
-          {pendingInviteCode ? (
-            <View
-              style={[
-                styles.card,
-                {
-                  backgroundColor: palette.bgSurface,
-                  borderColor: palette.brandGreen,
-                },
-              ]}>
-              <View style={styles.rowBetween}>
-                <View style={styles.titleIconRow}>
-                  <UserPlus size={18} color={palette.brandGreenText} />
-                  <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>
-                    Convite para Família
+      {family && activeSection === 'chat' ? (
+        <View style={styles.chatScreenContainer}>
+          <View style={styles.chatTopWrap}>
+            <View style={styles.maxCol}>
+              {noticeText ? (
+                <View
+                  style={[
+                    styles.banner,
+                    { backgroundColor: palette.brandGreenSoft, borderColor: palette.brandGreen },
+                  ]}>
+                  <Check size={16} color={palette.brandGreenText} />
+                  <Text style={[styles.bannerText, { color: palette.brandGreenText }]}>
+                    {noticeText}
                   </Text>
                 </View>
-                <PressableScale
-                  onPress={() => {
-                    setPendingInviteCode(null);
-                    setInvitePreview(null);
-                  }}
-                  accessibilityLabel="Fechar convite">
-                  <X size={18} color={palette.textSecondary} />
-                </PressableScale>
+              ) : null}
+              {renderFamilyControlsBlock(false)}
+            </View>
+          </View>
+          <View style={styles.chatBodyWrap}>
+            <FamilyChatView
+              scopeMemberUid={selectedMemberUid}
+              activeScopeName={activeScopeName}
+              familyMetrics={familyMetrics}
+            />
+          </View>
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}>
+          <View style={styles.maxCol}>
+            {noticeText ? (
+              <View
+                style={[
+                  styles.banner,
+                  { backgroundColor: palette.brandGreenSoft, borderColor: palette.brandGreen },
+                ]}>
+                <Check size={16} color={palette.brandGreenText} />
+                <Text style={[styles.bannerText, { color: palette.brandGreenText }]}>
+                  {noticeText}
+                </Text>
               </View>
+            ) : null}
 
-              {loadingInvitePreview ? (
-                <View style={styles.loadingBox}>
-                  <ActivityIndicator size="small" color={palette.brandGreen} />
-                  <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-                    Verificando convite...
-                  </Text>
-                </View>
-              ) : invitePreview ? (
-                <>
-                  <View
-                    style={[
-                      styles.inviteSummaryBox,
-                      { backgroundColor: palette.bgSubtle, borderColor: palette.borderSubtle },
-                    ]}>
-                    <Text style={[styles.inviteFamName, { color: palette.textPrimary }]}>
-                      {invitePreview.familyName}
-                    </Text>
-                    <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-                      Convite enviado por {invitePreview.inviterName}
+            {actionError || familyError ? (
+              <View
+                style={[
+                  styles.banner,
+                  { backgroundColor: palette.brandCoralSoft, borderColor: palette.brandCoral },
+                ]}>
+                <X size={16} color={palette.brandCoralText} />
+                <Text style={[styles.bannerText, { color: palette.brandCoralText }]}>
+                  {actionError || familyError}
+                </Text>
+              </View>
+            ) : null}
+
+            {/* Pending Invite Acceptance Card */}
+            {pendingInviteCode ? (
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: palette.bgSurface, borderColor: palette.brandGreen },
+                ]}>
+                <View style={styles.rowBetween}>
+                  <View style={styles.titleIconRow}>
+                    <UserPlus size={18} color={palette.brandGreenText} />
+                    <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>
+                      Convite para Família
                     </Text>
                   </View>
+                  <PressableScale
+                    onPress={() => {
+                      setPendingInviteCode(null);
+                      setInvitePreview(null);
+                    }}
+                    accessibilityLabel="Fechar convite">
+                    <X size={18} color={palette.textSecondary} />
+                  </PressableScale>
+                </View>
 
-                  <View
-                    style={[
-                      styles.isolationNote,
-                      { backgroundColor: palette.brandGreenSoft },
-                    ]}>
-                    <ShieldCheck size={15} color={palette.brandGreenText} />
-                    <Text style={[styles.isolationText, { color: palette.brandGreenText }]}>
-                      {snapshot.transactions.length > 0
-                        ? `Seus ${pluralizePt(snapshot.transactions.length, 'lançamento local', 'lançamentos locais')} continuam salvos só para você fora daqui e vão se somar nesta aba.`
-                        : 'Sua aba pessoal local continua separada. Tudo que você registrar aqui ou no Chat aparece junto na Família.'}
+                {loadingInvitePreview ? (
+                  <View style={styles.loadingBox}>
+                    <ActivityIndicator size="small" color={palette.brandGreen} />
+                    <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
+                      Verificando convite...
                     </Text>
+                  </View>
+                ) : invitePreview ? (
+                  <>
+                    <View
+                      style={[
+                        styles.inviteSummaryBox,
+                        { backgroundColor: palette.bgSubtle, borderColor: palette.borderSubtle },
+                      ]}>
+                      <Text style={[styles.inviteFamName, { color: palette.textPrimary }]}>
+                        {invitePreview.familyName}
+                      </Text>
+                      <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
+                        Convite enviado por {invitePreview.inviterName}
+                      </Text>
+                    </View>
+
+                    <View
+                      style={[styles.isolationNote, { backgroundColor: palette.brandGreenSoft }]}>
+                      <ShieldCheck size={15} color={palette.brandGreenText} />
+                      <Text style={[styles.isolationText, { color: palette.brandGreenText }]}>
+                        {snapshot.transactions.length > 0
+                          ? `Seus ${pluralizePt(snapshot.transactions.length, 'lançamento local', 'lançamentos locais')} continuam salvos só para você fora daqui e vão se somar nesta aba.`
+                          : 'Sua aba pessoal local continua separada. Tudo que você registrar aqui ou no Chat aparece junto na Família.'}
+                      </Text>
+                    </View>
+
+                    <View style={styles.field}>
+                      <Text style={[styles.inputLabel, { color: palette.textSecondary }]}>
+                        Como seu nome aparecerá na família
+                      </Text>
+                      <TextInput
+                        value={memberNameDraft}
+                        onChangeText={setMemberNameDraft}
+                        placeholder="Ex: Maria, João, Namorada..."
+                        placeholderTextColor={palette.textMuted}
+                        maxLength={40}
+                        style={[
+                          styles.input,
+                          {
+                            color: palette.textPrimary,
+                            backgroundColor: palette.bgCanvas,
+                            borderColor: palette.borderSubtle,
+                          },
+                        ]}
+                      />
+                    </View>
+
+                    <PressableScale
+                      onPress={handleAcceptInvite}
+                      disabled={submittingAction}
+                      style={[
+                        styles.primaryBtn,
+                        { backgroundColor: palette.brandGreen, opacity: submittingAction ? 0.65 : 1 },
+                      ]}>
+                      {submittingAction ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text style={styles.primaryBtnText}>
+                          Aceitar convite e juntar dados
+                        </Text>
+                      )}
+                    </PressableScale>
+                  </>
+                ) : (
+                  <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
+                    Não foi possível carregar este convite. Confira se o link está completo ou peça um novo invite.
+                  </Text>
+                )}
+              </View>
+            ) : null}
+
+            {!family ? (
+              <>
+                <View
+                  style={[
+                    styles.card,
+                    { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+                  ]}>
+                  <View style={styles.titleIconRow}>
+                    <Users size={18} color={palette.brandGreenText} />
+                    <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>
+                      Montar Família Compartilhada
+                    </Text>
+                  </View>
+                  <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
+                    Crie um espaço conjunto com sua namorada ou família. Fora desta aba, seus gastos locais continuam 100% individuais — aqui vocês enxergam tudo somado e separado por pessoa em tempo real.
+                  </Text>
+
+                  <View style={styles.field}>
+                    <Text style={[styles.inputLabel, { color: palette.textSecondary }]}>
+                      Nome da família ou casa
+                    </Text>
+                    <TextInput
+                      value={familyNameDraft}
+                      onChangeText={setFamilyNameDraft}
+                      placeholder="Ex: Nossa Casa, Família Silva..."
+                      placeholderTextColor={palette.textMuted}
+                      maxLength={60}
+                      style={[
+                        styles.input,
+                        {
+                          color: palette.textPrimary,
+                          backgroundColor: palette.bgCanvas,
+                          borderColor: palette.borderSubtle,
+                        },
+                      ]}
+                    />
                   </View>
 
                   <View style={styles.field}>
                     <Text style={[styles.inputLabel, { color: palette.textSecondary }]}>
-                      Como seu nome aparecerá na família
+                      Seu nome na família
                     </Text>
                     <TextInput
                       value={memberNameDraft}
                       onChangeText={setMemberNameDraft}
-                      placeholder="Ex: Maria, João, Namorada..."
+                      placeholder="Seu nome"
                       placeholderTextColor={palette.textMuted}
                       maxLength={40}
                       style={[
@@ -474,7 +905,7 @@ export default function FamiliaScreen() {
                   </View>
 
                   <PressableScale
-                    onPress={handleAcceptInvite}
+                    onPress={handleCreateFamily}
                     disabled={submittingAction}
                     style={[
                       styles.primaryBtn,
@@ -483,47 +914,34 @@ export default function FamiliaScreen() {
                     {submittingAction ? (
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
-                      <Text style={styles.primaryBtnText}>
-                        Aceitar convite e juntar dados
-                      </Text>
+                      <>
+                        <UserPlus size={16} color="#FFFFFF" />
+                        <Text style={styles.primaryBtnText}>
+                          Criar família e gerar link de invite
+                        </Text>
+                      </>
                     )}
                   </PressableScale>
-                </>
-              ) : (
-                <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-                  Não foi possível carregar este convite. Confira se o link está completo ou peça um novo invite.
-                </Text>
-              )}
-            </View>
-          ) : null}
+                </View>
 
-          {!family ? (
-            <>
-              <View
-                style={[
-                  styles.card,
-                  { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
-                ]}>
-                <View style={styles.titleIconRow}>
-                  <Users size={18} color={palette.brandGreenText} />
+                <View
+                  style={[
+                    styles.card,
+                    { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+                  ]}>
                   <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>
-                    Montar Família Compartilhada
+                    Já recebeu um convite?
                   </Text>
-                </View>
-                <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-                  Crie um espaço conjunto com sua namorada ou família. Fora desta aba, seus gastos locais continuam 100% individuais — aqui vocês enxergam tudo somado e separado por pessoa, atualizado em tempo real.
-                </Text>
-
-                <View style={styles.field}>
-                  <Text style={[styles.inputLabel, { color: palette.textSecondary }]}>
-                    Nome da família ou casa
+                  <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
+                    Cole o link enviado no WhatsApp/Discord ou o código de convite abaixo.
                   </Text>
                   <TextInput
-                    value={familyNameDraft}
-                    onChangeText={setFamilyNameDraft}
-                    placeholder="Ex: Nossa Casa, Família Silva..."
+                    value={inviteInput}
+                    onChangeText={setInviteInput}
+                    placeholder="https://cheatyus.github.io/obscure-day/?invite=..."
                     placeholderTextColor={palette.textMuted}
-                    maxLength={60}
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     style={[
                       styles.input,
                       {
@@ -533,605 +951,133 @@ export default function FamiliaScreen() {
                       },
                     ]}
                   />
-                </View>
-
-                <View style={styles.field}>
-                  <Text style={[styles.inputLabel, { color: palette.textSecondary }]}>
-                    Seu nome na família
-                  </Text>
-                  <TextInput
-                    value={memberNameDraft}
-                    onChangeText={setMemberNameDraft}
-                    placeholder="Seu nome"
-                    placeholderTextColor={palette.textMuted}
-                    maxLength={40}
-                    style={[
-                      styles.input,
-                      {
-                        color: palette.textPrimary,
-                        backgroundColor: palette.bgCanvas,
-                        borderColor: palette.borderSubtle,
-                      },
-                    ]}
-                  />
-                </View>
-
-                <PressableScale
-                  onPress={handleCreateFamily}
-                  disabled={submittingAction}
-                  style={[
-                    styles.primaryBtn,
-                    { backgroundColor: palette.brandGreen, opacity: submittingAction ? 0.65 : 1 },
-                  ]}>
-                  {submittingAction ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <>
-                      <UserPlus size={16} color="#FFFFFF" />
-                      <Text style={styles.primaryBtnText}>
-                        Criar família e gerar link de invite
-                      </Text>
-                    </>
-                  )}
-                </PressableScale>
-              </View>
-
-              <View
-                style={[
-                  styles.card,
-                  { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
-                ]}>
-                <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>
-                  Já recebeu um convite?
-                </Text>
-                <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-                  Cole o link enviado no WhatsApp/Discord ou o código de convite abaixo.
-                </Text>
-                <TextInput
-                  value={inviteInput}
-                  onChangeText={setInviteInput}
-                  placeholder="https://cheatyus.github.io/obscure-day/?invite=..."
-                  placeholderTextColor={palette.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={[
-                    styles.input,
-                    {
-                      color: palette.textPrimary,
-                      backgroundColor: palette.bgCanvas,
-                      borderColor: palette.borderSubtle,
-                    },
-                  ]}
-                />
-                <PressableScale
-                  onPress={handleLookupManualInvite}
-                  style={[
-                    styles.secondaryBtn,
-                    { backgroundColor: palette.bgSubtle, borderColor: palette.borderSubtle },
-                  ]}>
-                  <Link2 size={16} color={palette.textPrimary} />
-                  <Text style={[styles.secondaryBtnText, { color: palette.textPrimary }]}>
-                    Abrir convite
-                  </Text>
-                </PressableScale>
-              </View>
-            </>
-          ) : (
-            <>
-              {/* Active Family Header & Invite Card */}
-              <View
-                style={[
-                  styles.card,
-                  { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
-                ]}>
-                <View style={styles.rowBetween}>
-                  <View style={styles.famHeaderLeft}>
-                    <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>
-                      {family.familyName}
-                    </Text>
-                    <View style={styles.syncMetaRow}>
-                      <View style={[styles.syncDot, { backgroundColor: syncColor }]} />
-                      <Text style={[styles.syncLabel, { color: syncColor }]}>
-                        {syncLabel}
-                      </Text>
-                      <Text style={[styles.syncLabel, { color: palette.textMuted }]}>
-                        • {pluralizePt(familyMembers.length || 1, 'membro', 'membros')}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.headerActions}>
-                    <PressableScale
-                      onPress={() => void syncFamilyNow()}
-                      accessibilityLabel="Sincronizar família agora"
-                      style={[
-                        styles.smallIconBtn,
-                        { backgroundColor: palette.bgSubtle, borderColor: palette.borderSubtle },
-                      ]}>
-                      <RefreshCw size={15} color={palette.textPrimary} />
-                    </PressableScale>
-                    <PressableScale
-                      onPress={() => setInviteBoxExpanded((v) => !v)}
-                      accessibilityLabel="Mostrar ou ocultar link de convite"
-                      style={[
-                        styles.smallIconBtn,
-                        { backgroundColor: palette.bgSubtle, borderColor: palette.borderSubtle },
-                      ]}>
-                      <UserPlus size={15} color={palette.brandGreenText} />
-                    </PressableScale>
-                  </View>
-                </View>
-
-                {inviteBoxExpanded ? (
-                  <View
-                    style={[
-                      styles.inviteDrawer,
-                      { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
-                    ]}>
-                    <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-                      LINK DE INVITE (WEB, APK E IPA)
-                    </Text>
-                    <Text
-                      selectable
-                      numberOfLines={2}
-                      style={[styles.inviteUrlText, { color: palette.textPrimary }]}>
-                      {webInviteUrl}
-                    </Text>
-                    <Text selectable style={[styles.codeText, { color: palette.textMuted }]}>
-                      Código direto no app: {family.inviteCode}
-                    </Text>
-
-                    <View style={styles.inviteBtnRow}>
-                      <PressableScale
-                        onPress={() => void handleCopyInvite()}
-                        style={[styles.inviteActionBtn, { backgroundColor: palette.brandGreen }]}>
-                        <Copy size={14} color="#FFFFFF" />
-                        <Text style={styles.inviteActionText}>Copiar link</Text>
-                      </PressableScale>
-                      <PressableScale
-                        onPress={() => void handleShareInvite()}
-                        style={[
-                          styles.inviteActionBtn,
-                          { backgroundColor: palette.bgSubtle },
-                        ]}>
-                        <Share2 size={14} color={palette.textPrimary} />
-                        <Text style={[styles.inviteActionAltText, { color: palette.textPrimary }]}>
-                          Convidar
-                        </Text>
-                      </PressableScale>
-                    </View>
-
-                    <View style={styles.inviteFooterRow}>
-                      {family.role === 'owner' ? (
-                        <PressableScale
-                          onPress={() => void handleRegenerateInvite()}
-                          disabled={submittingAction}>
-                          <Text style={[styles.textAction, { color: palette.textSecondary }]}>
-                            Gerar novo link
-                          </Text>
-                        </PressableScale>
-                      ) : (
-                        <View />
-                      )}
-                      <PressableScale onPress={handleLeaveFamily}>
-                        <View style={styles.leaveRow}>
-                          <LogOut size={13} color={palette.brandCoralText} />
-                          <Text style={[styles.textAction, { color: palette.brandCoralText }]}>
-                            Sair da família
-                          </Text>
-                        </View>
-                      </PressableScale>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-
-              {/* Period & Member Filter */}
-              <View style={styles.controlsBlock}>
-                <View style={styles.periodWrap}>
                   <PressableScale
-                    onPress={() => setPeriodMenuOpen((o) => !o)}
+                    onPress={handleLookupManualInvite}
                     style={[
-                      styles.periodPill,
-                      {
-                        backgroundColor: palette.bgSurface,
-                        borderColor: palette.borderSubtle,
-                      },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Filtrar período: ${PERIOD_LABELS[period]}`}>
-                    <Calendar size={15} color={palette.textSecondary} />
-                    <Text style={[styles.periodText, { color: palette.textPrimary }]}>
-                      {PERIOD_LABELS[period]}
-                    </Text>
-                    <ChevronDown size={15} color={palette.textSecondary} />
-                  </PressableScale>
-
-                  {periodMenuOpen ? (
-                    <View
-                      style={[
-                        styles.periodDropdown,
-                        {
-                          backgroundColor: palette.bgSurface,
-                          borderColor: palette.borderSubtle,
-                        },
-                      ]}>
-                      {(Object.keys(PERIOD_LABELS) as PeriodFilter[]).map((key) => {
-                        const selected = key === period;
-                        return (
-                          <Pressable
-                            key={key}
-                            onPress={() => {
-                              setPeriod(key);
-                              setPeriodMenuOpen(false);
-                            }}
-                            style={[
-                              styles.periodOption,
-                              selected && { backgroundColor: palette.brandGreenSoft },
-                            ]}>
-                            <Text
-                              style={[
-                                styles.periodOptionText,
-                                {
-                                  color: selected ? palette.brandGreenText : palette.textPrimary,
-                                  fontFamily: selected ? FontFamily.bold : FontFamily.medium,
-                                },
-                              ]}>
-                              {PERIOD_LABELS[key]}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  ) : null}
-                </View>
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.memberChipsRow}>
-                  <PressableScale
-                    onPress={() => setSelectedMemberUid('all')}
-                    style={[
-                      styles.memberChip,
-                      {
-                        backgroundColor:
-                          selectedMemberUid === 'all' ? palette.brandGreen : palette.bgSurface,
-                        borderColor:
-                          selectedMemberUid === 'all'
-                            ? palette.brandGreen
-                            : palette.borderSubtle,
-                      },
+                      styles.secondaryBtn,
+                      { backgroundColor: palette.bgSubtle, borderColor: palette.borderSubtle },
                     ]}>
-                    <Users
-                      size={14}
-                      color={selectedMemberUid === 'all' ? '#FFFFFF' : palette.textSecondary}
-                    />
-                    <Text
-                      style={[
-                        styles.memberChipText,
-                        {
-                          color:
-                            selectedMemberUid === 'all' ? '#FFFFFF' : palette.textPrimary,
-                        },
-                      ]}>
-                      Todos juntos ({familyMetrics.memberSummaries.length || 1})
+                    <Link2 size={16} color={palette.textPrimary} />
+                    <Text style={[styles.secondaryBtnText, { color: palette.textPrimary }]}>
+                      Abrir convite
                     </Text>
                   </PressableScale>
-
-                  {familyMetrics.memberSummaries.map((m) => {
-                    const active = selectedMemberUid === m.uid;
-                    const isSelf = currentUid === m.uid;
-                    return (
-                      <PressableScale
-                        key={m.uid}
-                        onPress={() => setSelectedMemberUid(m.uid)}
-                        style={[
-                          styles.memberChip,
-                          {
-                            backgroundColor: active ? palette.brandGreen : palette.bgSurface,
-                            borderColor: active ? palette.brandGreen : palette.borderSubtle,
-                          },
-                        ]}>
-                        <View
-                          style={[
-                            styles.memberChipDot,
-                            { backgroundColor: active ? '#FFFFFF' : m.accentColor },
-                          ]}
-                        />
-                        <Text
-                          style={[
-                            styles.memberChipText,
-                            { color: active ? '#FFFFFF' : palette.textPrimary },
-                          ]}>
-                          {m.name}
-                          {isSelf ? ' (você)' : ''}
-                        </Text>
-                      </PressableScale>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-
-              {/* Combined / Scoped KPI Card */}
-              <View
-                style={[
-                  styles.card,
-                  { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
-                ]}>
-                <View style={styles.rowBetween}>
-                  <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-                    {selectedMemberUid === 'all'
-                      ? 'RESUMO CONJUNTO DA FAMÍLIA'
-                      : `VISÃO INDIVIDUAL • ${activeScopeName.toUpperCase()}`}
-                  </Text>
-                  {selectedMemberUid !== 'all' ? (
-                    <PressableScale onPress={() => setSelectedMemberUid('all')}>
-                      <Text style={[styles.linkAction, { color: palette.brandGreenText }]}>
-                        Ver juntos
-                      </Text>
-                    </PressableScale>
-                  ) : null}
                 </View>
+              </>
+            ) : (
+              <>
+                {renderFamilyHeaderCard()}
 
-                <View style={styles.kpiRow}>
-                  <View style={styles.kpiCol}>
-                    <Text style={[styles.kpiMiniLabel, { color: palette.textSecondary }]}>
-                      Receitas
-                    </Text>
-                    <Text style={[styles.kpiMiniVal, { color: palette.brandGreenText }]}>
-                      {formatBRL(familyMetrics.scopedMetrics.incomeTotal)}
-                    </Text>
-                  </View>
-                  <View style={styles.kpiCol}>
-                    <Text style={[styles.kpiMiniLabel, { color: palette.textSecondary }]}>
-                      Gastos
-                    </Text>
-                    <Text style={[styles.kpiMiniVal, { color: palette.brandCoralText }]}>
-                      {formatBRL(familyMetrics.scopedMetrics.expenseTotal)}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={[styles.balanceStrip, { backgroundColor: palette.bgCanvas }]}>
-                  <Text style={[styles.balanceStripLabel, { color: palette.textSecondary }]}>
-                    Saldo ({activeScopeName})
-                  </Text>
-                  <Text
-                    style={[
-                      styles.balanceStripVal,
-                      {
-                        color:
-                          familyMetrics.scopedMetrics.balance >= 0
-                            ? palette.brandGreenText
-                            : palette.brandCoralText,
-                      },
-                    ]}>
-                    {formatBRL(familyMetrics.scopedMetrics.balance)}
-                  </Text>
-                </View>
-
-                {familyMetrics.totalGoalsCount > 0 ||
-                familyMetrics.totalRecurringExpense > 0 ||
-                familyMetrics.totalRecurringIncome > 0 ? (
-                  <View style={styles.extraMetaRow}>
-                    {familyMetrics.totalGoalsCount > 0 ? (
-                      <Text style={[styles.extraMetaText, { color: palette.textSecondary }]}>
-                        Metas ({familyMetrics.totalGoalsCount}):{' '}
-                        {formatBRL(familyMetrics.totalGoalsSaved)} /{' '}
-                        {formatBRL(familyMetrics.totalGoalsTarget)}
-                      </Text>
-                    ) : null}
-                    {familyMetrics.totalRecurringExpense > 0 ? (
-                      <Text style={[styles.extraMetaText, { color: palette.textSecondary }]}>
-                        Fixos ativos: {formatBRL(familyMetrics.totalRecurringExpense)}/mês
-                      </Text>
-                    ) : null}
-                  </View>
-                ) : null}
-              </View>
-
-              {/* Separated Per-Member Breakdown Card */}
-              {familyMetrics.memberSummaries.length > 0 ? (
-                <View
-                  style={[
-                    styles.card,
-                    { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
-                  ]}>
-                  <View style={styles.rowBetween}>
-                    <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-                      CADA PESSOA SEPARADO
-                    </Text>
-                    <Text style={[styles.tapHint, { color: palette.textMuted }]}>
-                      Toque para filtrar
-                    </Text>
-                  </View>
-
-                  <View style={styles.membersList}>
-                    {familyMetrics.memberSummaries.map((m, idx) => {
-                      const isSelf = currentUid === m.uid;
-                      const isSelected = selectedMemberUid === m.uid;
-                      return (
-                        <PressableScale
-                          key={m.uid}
-                          onPress={() =>
-                            setSelectedMemberUid((cur) => (cur === m.uid ? 'all' : m.uid))
-                          }
-                          style={[
-                            styles.memberRow,
-                            idx < familyMetrics.memberSummaries.length - 1 && {
-                              borderBottomWidth: 1,
-                              borderBottomColor: palette.borderSubtle,
-                            },
-                            isSelected && { backgroundColor: palette.brandGreenSoft },
-                          ]}>
-                          <View style={styles.memberRowTop}>
-                            <View style={styles.memberIdentity}>
-                              <View
-                                style={[
-                                  styles.memberAvatarDot,
-                                  { backgroundColor: m.accentColor },
-                                ]}
-                              />
-                              <Text style={[styles.memberName, { color: palette.textPrimary }]}>
-                                {m.name}
-                                {isSelf ? ' (você)' : ''}
-                              </Text>
-                            </View>
-                            <Text
-                              style={[
-                                styles.memberBalance,
-                                {
-                                  color:
-                                    m.balance >= 0
-                                      ? palette.brandGreenText
-                                      : palette.brandCoralText,
-                                },
-                              ]}>
-                              Saldo {formatBRL(m.balance)}
-                            </Text>
-                          </View>
-
-                          <View style={styles.memberNumbersRow}>
-                            <Text style={[styles.memberNumItem, { color: palette.brandGreenText }]}>
-                              +{formatBRL(m.incomeTotal)}
-                            </Text>
-                            <Text style={[styles.memberNumItem, { color: palette.brandCoralText }]}>
-                              -{formatBRL(m.expenseTotal)}
-                            </Text>
-                            <Text style={[styles.memberNumItem, { color: palette.textMuted }]}>
-                              {m.expenseSharePct}% dos gastos •{' '}
-                              {pluralizePt(m.txCount, 'item', 'itens')}
-                            </Text>
-                          </View>
-                        </PressableScale>
-                      );
-                    })}
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Category Breakdown for current scope */}
-              {familyMetrics.scopedMetrics.categoryBreakdown.length > 0 ? (
-                <View
-                  style={[
-                    styles.card,
-                    { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
-                  ]}>
-                  <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-                    GASTOS POR CATEGORIA ({activeScopeName.toUpperCase()})
-                  </Text>
-                  <View style={styles.donutWrap}>
-                    <DonutChart
-                      items={familyMetrics.scopedMetrics.categoryBreakdown}
-                      total={familyMetrics.scopedMetrics.expenseTotal}
-                      selectedCategoryId={selectedCategoryId}
-                      onSelectCategory={(id) =>
-                        setSelectedCategoryId((cur) => (cur === id ? null : id))
-                      }
-                    />
-                  </View>
-                  <View style={styles.catLegend}>
-                    {familyMetrics.scopedMetrics.categoryBreakdown.slice(0, 5).map((item) => (
-                      <View key={item.categoryId} style={styles.catLegendRow}>
-                        <View style={styles.catLeft}>
-                          <View
-                            style={[styles.memberChipDot, { backgroundColor: item.color }]}
-                          />
-                          <Text style={[styles.catName, { color: palette.textPrimary }]}>
-                            {item.label}
-                          </Text>
-                        </View>
-                        <Text style={[styles.catVal, { color: palette.textPrimary }]}>
-                          {formatBRL(item.amount)} ({formatPercent(item.percentage)})
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              ) : null}
-
-              {/* Combined or Individual Transactions List */}
-              <View
-                style={[
-                  styles.card,
-                  { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
-                ]}>
-                <View style={styles.rowBetween}>
-                  <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-                    LANÇAMENTOS ({activeScopeName.toUpperCase()})
-                  </Text>
-                  <Text style={[styles.tapHint, { color: palette.textMuted }]}>
-                    {pluralizePt(scopedTxs.length, 'registro', 'registros')}
-                  </Text>
-                </View>
-
-                <View style={styles.typeFilterRow}>
-                  {(
-                    [
-                      { id: 'all', label: 'Tudo' },
-                      { id: 'expense', label: 'Saídas' },
-                      { id: 'income', label: 'Entradas' },
-                    ] as const
-                  ).map((opt) => {
-                    const active = typeFilter === opt.id;
-                    return (
-                      <PressableScale
-                        key={opt.id}
-                        onPress={() => setTypeFilter(opt.id)}
-                        style={[
-                          styles.typePill,
-                          {
-                            backgroundColor: active ? palette.brandGreen : palette.bgSubtle,
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.typePillText,
-                            { color: active ? '#FFFFFF' : palette.textPrimary },
-                          ]}>
-                          {opt.label}
-                        </Text>
-                      </PressableScale>
-                    );
-                  })}
-                </View>
-
-                {scopedTxs.length === 0 ? (
-                  <View style={styles.emptyBox}>
-                    <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-                      Nenhum lançamento neste filtro ainda. Adicione pelo Chat IA, botão + acima ou convide sua família!
-                    </Text>
-                  </View>
-                ) : (
-                  <View>
-                    {scopedTxs.map((tx, idx) => (
-                      <TransactionRow
-                        key={`${tx.ownerUid}_${tx.originalTxId}`}
-                        transaction={tx}
-                        showDivider={idx < scopedTxs.length - 1}
-                        onPress={() => handleTxPress(tx)}
-                        ownerBadge={{
-                          name:
-                            currentUid === tx.ownerUid
-                              ? `${tx.ownerName} (você)`
-                              : tx.ownerName,
-                          color: memberColorMap.get(tx.ownerUid) ?? '#38BDF8',
-                        }}
-                      />
-                    ))}
-                  </View>
+                {renderFamilyControlsBlock(
+                  activeSection === 'overview' || activeSection === 'analytics',
                 )}
-              </View>
-            </>
-          )}
-        </View>
-      </ScrollView>
+
+                {activeSection === 'overview' ? (
+                  <FamilyOverviewView
+                    familyMetrics={familyMetrics}
+                    selectedMemberUid={selectedMemberUid}
+                    activeScopeName={activeScopeName}
+                    currentUid={currentUid}
+                    memberColorMap={memberColorMap}
+                    onSelectMember={setSelectedMemberUid}
+                    onOpenChat={() => setActiveSection('chat')}
+                    onOpenHistory={(filter = 'all', categoryId = null) => {
+                      setHistoryFilter(filter);
+                      setHistoryCategoryId(categoryId);
+                      setActiveSection('history');
+                    }}
+                    onOpenAnalytics={() => setActiveSection('analytics')}
+                    onPressTransaction={handleTxPress}
+                    onOpenNewTransaction={openNewTx}
+                  />
+                ) : null}
+
+                {activeSection === 'history' ? (
+                  <FamilyHistoryView
+                    transactions={allScopedTxsSorted}
+                    activeScopeName={activeScopeName}
+                    currentUid={currentUid}
+                    memberColorMap={memberColorMap}
+                    filter={historyFilter}
+                    onChangeFilter={setHistoryFilter}
+                    selectedCategory={historyCategoryId}
+                    onClearCategory={() => setHistoryCategoryId(null)}
+                    onPressTransaction={handleTxPress}
+                  />
+                ) : null}
+
+                {activeSection === 'analytics' ? (
+                  <FamilyAnalyticsView
+                    familyMetrics={familyMetrics}
+                    selectedMemberUid={selectedMemberUid}
+                    activeScopeName={activeScopeName}
+                    currentUid={currentUid}
+                    onSelectMember={setSelectedMemberUid}
+                    onOpenCategoryHistory={(catId) => {
+                      setHistoryFilter('expense');
+                      setHistoryCategoryId(catId);
+                      setActiveSection('history');
+                    }}
+                  />
+                ) : null}
+
+                {activeSection === 'fixed' ? (
+                  <FamilyFixedView
+                    items={familyMetrics.scopedRecurringItems}
+                    totalExpense={familyMetrics.totalRecurringExpense}
+                    totalIncome={familyMetrics.totalRecurringIncome}
+                    activeScopeName={activeScopeName}
+                    currentUid={currentUid}
+                    memberColorMap={memberColorMap}
+                  />
+                ) : null}
+
+                {activeSection === 'goals' ? (
+                  <FamilyGoalsView
+                    goals={familyMetrics.scopedGoals}
+                    totalSaved={familyMetrics.totalGoalsSaved}
+                    totalTarget={familyMetrics.totalGoalsTarget}
+                    totalCount={familyMetrics.totalGoalsCount}
+                    activeScopeName={activeScopeName}
+                    currentUid={currentUid}
+                    memberColorMap={memberColorMap}
+                  />
+                ) : null}
+
+                {activeSection === 'categories' ? (
+                  <FamilyCategoriesView
+                    transactions={allScopedTxsSorted}
+                    selectedMemberUid={selectedMemberUid}
+                    activeScopeName={activeScopeName}
+                    onSelectCategory={(catId) => {
+                      setHistoryFilter('all');
+                      setHistoryCategoryId(catId);
+                      setActiveSection('history');
+                    }}
+                  />
+                ) : null}
+
+                {activeSection === 'installments' ? (
+                  <FamilyInstallmentsView
+                    transactions={familyTransactions}
+                    selectedMemberUid={selectedMemberUid}
+                    activeScopeName={activeScopeName}
+                    currentUid={currentUid}
+                    memberColorMap={memberColorMap}
+                    onPressTransaction={handleTxPress}
+                  />
+                ) : null}
+              </>
+            )}
+          </View>
+        </ScrollView>
+      )}
 
       {/* Edit/Create own transaction (automatically syncs local + family) */}
       <TransactionEditModal
         visible={editModalVisible}
         transaction={editingOwnTx}
+        defaultType={modalDefaultType}
         onClose={() => {
           setEditModalVisible(false);
           setEditingOwnTx(null);
@@ -1217,11 +1163,10 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
     alignItems: 'center',
   },
-  maxCol: {
-    width: '100%',
-    maxWidth: 520,
-    gap: 14,
-  },
+  chatScreenContainer: { flex: 1 },
+  chatTopWrap: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6, alignItems: 'center' },
+  chatBodyWrap: { flex: 1 },
+  maxCol: { width: '100%', maxWidth: 520, gap: 14 },
   headerPlusBtn: {
     width: 44,
     height: 44,
@@ -1238,51 +1183,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  bannerText: {
-    flex: 1,
-    fontFamily: FontFamily.semiBold,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  card: {
-    borderRadius: Radii.lg,
-    borderWidth: 1,
-    padding: 16,
-    gap: 12,
-  },
+  bannerText: { flex: 1, fontFamily: FontFamily.semiBold, fontSize: 13, lineHeight: 18 },
+  card: { borderRadius: Radii.lg, borderWidth: 1, padding: 16, gap: 12 },
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
   },
-  titleIconRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  cardTitle: {
-    fontFamily: FontFamily.extraBold,
-    fontSize: 17,
-    letterSpacing: -0.2,
-  },
-  sectionLabel: {
-    fontFamily: FontFamily.bold,
-    fontSize: 11,
-    letterSpacing: 0.7,
-  },
-  subCopy: {
-    fontFamily: FontFamily.medium,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  field: {
-    gap: 6,
-  },
-  inputLabel: {
-    fontFamily: FontFamily.semiBold,
-    fontSize: 12,
-  },
+  titleIconRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cardTitle: { fontFamily: FontFamily.extraBold, fontSize: 17, letterSpacing: -0.2 },
+  sectionLabel: { fontFamily: FontFamily.bold, fontSize: 11, letterSpacing: 0.7 },
+  subCopy: { fontFamily: FontFamily.medium, fontSize: 13, lineHeight: 19 },
+  field: { gap: 6 },
+  inputLabel: { fontFamily: FontFamily.semiBold, fontSize: 12 },
   input: {
     height: 44,
     borderRadius: Radii.md,
@@ -1300,11 +1214,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 14,
   },
-  primaryBtnText: {
-    fontFamily: FontFamily.bold,
-    fontSize: 14,
-    color: '#FFFFFF',
-  },
+  primaryBtnText: { fontFamily: FontFamily.bold, fontSize: 14, color: '#FFFFFF' },
   secondaryBtn: {
     height: 44,
     borderRadius: Radii.md,
@@ -1315,26 +1225,10 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 14,
   },
-  secondaryBtnText: {
-    fontFamily: FontFamily.bold,
-    fontSize: 14,
-  },
-  loadingBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 8,
-  },
-  inviteSummaryBox: {
-    borderRadius: Radii.md,
-    borderWidth: 1,
-    padding: 12,
-    gap: 4,
-  },
-  inviteFamName: {
-    fontFamily: FontFamily.extraBold,
-    fontSize: 16,
-  },
+  secondaryBtnText: { fontFamily: FontFamily.bold, fontSize: 14 },
+  loadingBox: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
+  inviteSummaryBox: { borderRadius: Radii.md, borderWidth: 1, padding: 12, gap: 4 },
+  inviteFamName: { fontFamily: FontFamily.extraBold, fontSize: 16 },
   isolationNote: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1342,35 +1236,12 @@ const styles = StyleSheet.create({
     borderRadius: Radii.md,
     padding: 10,
   },
-  isolationText: {
-    flex: 1,
-    fontFamily: FontFamily.semiBold,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  famHeaderLeft: {
-    flex: 1,
-    gap: 4,
-  },
-  syncMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  syncDot: {
-    width: 7,
-    height: 7,
-    borderRadius: Radii.pill,
-  },
-  syncLabel: {
-    fontFamily: FontFamily.semiBold,
-    fontSize: 12,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
+  isolationText: { flex: 1, fontFamily: FontFamily.semiBold, fontSize: 12, lineHeight: 17 },
+  famHeaderLeft: { flex: 1, gap: 4 },
+  syncMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  syncDot: { width: 7, height: 7, borderRadius: Radii.pill },
+  syncLabel: { fontFamily: FontFamily.semiBold, fontSize: 12 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   smallIconBtn: {
     width: 38,
     height: 38,
@@ -1379,27 +1250,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  inviteDrawer: {
-    borderRadius: Radii.md,
-    borderWidth: 1,
-    padding: 12,
-    gap: 8,
-  },
-  inviteUrlText: {
-    fontFamily: FontFamily.medium,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  codeText: {
-    fontFamily: FontFamily.bold,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  inviteBtnRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 2,
-  },
+  inviteDrawer: { borderRadius: Radii.md, borderWidth: 1, padding: 12, gap: 8 },
+  inviteUrlText: { fontFamily: FontFamily.medium, fontSize: 12, lineHeight: 17 },
+  codeText: { fontFamily: FontFamily.bold, fontSize: 12, fontVariant: ['tabular-nums'] },
+  inviteBtnRow: { flexDirection: 'row', gap: 8, marginTop: 2 },
   inviteActionBtn: {
     flex: 1,
     height: 40,
@@ -1409,39 +1263,41 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
   },
-  inviteActionText: {
-    fontFamily: FontFamily.bold,
-    fontSize: 13,
-    color: '#FFFFFF',
-  },
-  inviteActionAltText: {
-    fontFamily: FontFamily.bold,
-    fontSize: 13,
-  },
+  inviteActionText: { fontFamily: FontFamily.bold, fontSize: 13, color: '#FFFFFF' },
+  inviteActionAltText: { fontFamily: FontFamily.bold, fontSize: 13 },
   inviteFooterRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingTop: 4,
   },
-  textAction: {
-    fontFamily: FontFamily.semiBold,
-    fontSize: 12,
-  },
-  leaveRow: {
+  textAction: { fontFamily: FontFamily.semiBold, fontSize: 12 },
+  leaveRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  controlsBlock: { gap: 10, zIndex: 20 },
+  memberChipsRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+  memberChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
   },
-  controlsBlock: {
-    gap: 10,
-    zIndex: 20,
+  memberChipDot: { width: 8, height: 8, borderRadius: Radii.pill },
+  memberChipText: { fontFamily: FontFamily.bold, fontSize: 13 },
+  sectionTabsRow: { flexDirection: 'row', gap: 8, paddingVertical: 2 },
+  sectionTabPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: Radii.pill,
+    borderWidth: 1,
   },
-  periodWrap: {
-    alignSelf: 'flex-start',
-    position: 'relative',
-    zIndex: 25,
-  },
+  sectionTabText: { fontFamily: FontFamily.bold, fontSize: 12 },
+  periodWrap: { alignSelf: 'flex-start', position: 'relative', zIndex: 25 },
   periodPill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1451,10 +1307,7 @@ const styles = StyleSheet.create({
     borderRadius: Radii.pill,
     borderWidth: 1,
   },
-  periodText: {
-    fontFamily: FontFamily.semiBold,
-    fontSize: 13,
-  },
+  periodText: { fontFamily: FontFamily.semiBold, fontSize: 13 },
   periodDropdown: {
     position: 'absolute',
     top: 44,
@@ -1465,179 +1318,8 @@ const styles = StyleSheet.create({
     padding: 6,
     zIndex: 30,
   },
-  periodOption: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: Radii.sm,
-  },
-  periodOptionText: {
-    fontSize: 13,
-  },
-  memberChipsRow: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingVertical: 2,
-  },
-  memberChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: Radii.pill,
-    borderWidth: 1,
-  },
-  memberChipDot: {
-    width: 8,
-    height: 8,
-    borderRadius: Radii.pill,
-  },
-  memberChipText: {
-    fontFamily: FontFamily.bold,
-    fontSize: 13,
-  },
-  linkAction: {
-    fontFamily: FontFamily.bold,
-    fontSize: 12,
-  },
-  kpiRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  kpiCol: {
-    flex: 1,
-    gap: 4,
-  },
-  kpiMiniLabel: {
-    fontFamily: FontFamily.semiBold,
-    fontSize: 12,
-  },
-  kpiMiniVal: {
-    fontFamily: FontFamily.extraBold,
-    fontSize: 22,
-    fontVariant: ['tabular-nums'],
-  },
-  balanceStrip: {
-    borderRadius: Radii.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  balanceStripLabel: {
-    fontFamily: FontFamily.semiBold,
-    fontSize: 13,
-  },
-  balanceStripVal: {
-    fontFamily: FontFamily.extraBold,
-    fontSize: 17,
-    fontVariant: ['tabular-nums'],
-  },
-  extraMetaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-  extraMetaText: {
-    fontFamily: FontFamily.medium,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  tapHint: {
-    fontFamily: FontFamily.medium,
-    fontSize: 11,
-  },
-  membersList: {
-    gap: 2,
-  },
-  memberRow: {
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderRadius: Radii.sm,
-    gap: 5,
-  },
-  memberRowTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  memberIdentity: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  memberAvatarDot: {
-    width: 10,
-    height: 10,
-    borderRadius: Radii.pill,
-  },
-  memberName: {
-    fontFamily: FontFamily.bold,
-    fontSize: 14,
-  },
-  memberBalance: {
-    fontFamily: FontFamily.bold,
-    fontSize: 13,
-    fontVariant: ['tabular-nums'],
-  },
-  memberNumbersRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    paddingLeft: 18,
-  },
-  memberNumItem: {
-    fontFamily: FontFamily.semiBold,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  donutWrap: {
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  catLegend: {
-    gap: 6,
-  },
-  catLegendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  catLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  catName: {
-    fontFamily: FontFamily.semiBold,
-    fontSize: 13,
-  },
-  catVal: {
-    fontFamily: FontFamily.bold,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  typeFilterRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  typePill: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: Radii.pill,
-  },
-  typePillText: {
-    fontFamily: FontFamily.bold,
-    fontSize: 12,
-  },
-  emptyBox: {
-    paddingVertical: 14,
-  },
+  periodOption: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: Radii.sm },
+  periodOptionText: { fontSize: 13 },
   partnerBackdrop: {
     flex: 1,
     justifyContent: 'center',
@@ -1652,13 +1334,6 @@ const styles = StyleSheet.create({
     padding: 18,
     gap: 10,
   },
-  partnerTitle: {
-    fontFamily: FontFamily.bold,
-    fontSize: 18,
-  },
-  partnerAmount: {
-    fontFamily: FontFamily.extraBold,
-    fontSize: 24,
-    fontVariant: ['tabular-nums'],
-  },
+  partnerTitle: { fontFamily: FontFamily.bold, fontSize: 18 },
+  partnerAmount: { fontFamily: FontFamily.extraBold, fontSize: 24, fontVariant: ['tabular-nums'] },
 });

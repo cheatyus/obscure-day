@@ -18,12 +18,21 @@ export interface FinanceRepository {
 }
 
 export function createEmptySnapshot(darkMode = false): AppStoreSnapshot {
+  const nowIso = new Date().toISOString();
   const chatMessages: ChatMessage[] = [
     {
       id: `msg-welcome-${Date.now()}`,
       role: 'assistant',
       text: 'Oi! Eu sou o assistente do Obscure Day. Pode mandar seus gastos ou receitas do jeito que você fala — ex: "comprei camiseta shoppe 200 reais". Se quiser, cole o link do produto junto (é opcional)!',
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
+    },
+  ];
+  const familyChatMessages: ChatMessage[] = [
+    {
+      id: `msg-fam-welcome-${Date.now()}`,
+      role: 'assistant',
+      text: 'Oi! Aqui no Chat da Família vocês podem registrar gastos/receitas que já entram na conta conjunta, ou perguntar "qual nosso saldo?", "quanto gastamos hoje?" e "como estão as metas?".',
+      createdAt: nowIso,
     },
   ];
 
@@ -46,6 +55,7 @@ export function createEmptySnapshot(darkMode = false): AppStoreSnapshot {
   return {
     transactions: [] as Transaction[],
     chatMessages,
+    familyChatMessages,
     recurringItems,
     goals,
     paymentMethods,
@@ -70,6 +80,10 @@ class AsyncStorageFinanceRepository implements FinanceRepository {
           Array.isArray(parsed.chatMessages) && parsed.chatMessages.length > 0
             ? parsed.chatMessages
             : fallback.chatMessages,
+        familyChatMessages:
+          Array.isArray(parsed.familyChatMessages) && parsed.familyChatMessages.length > 0
+            ? parsed.familyChatMessages
+            : fallback.familyChatMessages,
         recurringItems: Array.isArray(parsed.recurringItems) ? parsed.recurringItems : [],
         goals: Array.isArray(parsed.goals) ? parsed.goals : [],
         paymentMethods:

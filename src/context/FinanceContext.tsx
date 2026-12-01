@@ -4,9 +4,15 @@ import { Linking, Platform, useColorScheme } from 'react-native';
 import { Palettes, type ThemePalette } from '@/constants/theme';
 import { getCategoryMeta } from '@/data/categories';
 import { parseChatInput } from '@/services/chatParser';
+import {
+  buildFamilyChatReply,
+  type FamilyDashboardMetrics,
+} from '@/services/familyCalculations';
 import { extractInviteCodeFromInput } from '@/services/familyInviteLink';
 import {
   createFamilyInCloud,
+  deleteSyncedGoalByLocalId,
+  deleteSyncedRecurringByLocalId,
   deleteSyncedTransactionByLocalId,
   fetchInvitePreview,
   joinFamilyByInvite,
@@ -15,6 +21,8 @@ import {
   subscribeToFamily,
   syncMemberAndTransactions,
   syncMemberSummaryOnly,
+  upsertSyncedGoal,
+  upsertSyncedRecurringItem,
   upsertSyncedTransaction,
 } from '@/services/familySyncService';
 import { ensureSignedInUid } from '@/services/firebaseClient';
@@ -26,8 +34,10 @@ import {
 import type {
   AppStoreSnapshot,
   ChatMessage,
+  FamilyGoal,
   FamilyInvitePreview,
   FamilyMember,
+  FamilyRecurringItem,
   FamilyTransaction,
   GoalItem,
   ParsedTransactionDraft,
@@ -68,11 +78,21 @@ interface FinanceContextValue {
   togglePaymentMethod: (id: string) => void;
   deletePaymentMethod: (id: string) => void;
   clearChatHistory: () => void;
+  clearFamilyChatHistory: () => void;
+  sendFamilyChatMessage: (params: {
+    text: string;
+    scopeMemberUid: string | 'all';
+    activeScopeName: string;
+    familyMetrics: FamilyDashboardMetrics;
+    optionalUrl?: string;
+  }) => { createdTx?: Transaction };
   clearAllData: () => Promise<void>;
   getTransactionById: (id?: string) => Transaction | undefined;
   currentUid: string | null;
   familyMembers: FamilyMember[];
   familyTransactions: FamilyTransaction[];
+  familyGoals: FamilyGoal[];
+  familyRecurringItems: FamilyRecurringItem[];
   familySyncStatus: FamilySyncStatus;
   familyError: string | null;
   pendingInviteCode: string | null;
@@ -91,6 +111,29 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function buildParsedTransaction(
+  draft: ParsedTransactionDraft,
+  amount: number,
+  optionalUrl: string | undefined,
+  now: Date,
+): Transaction {
+  return {
+    id: makeId('tx'),
+    type: draft.type,
+    title: draft.title,
+    merchant: draft.merchant,
+    amount,
+    categoryId: draft.categoryId,
+    dateISO: draft.dateISO,
+    createdAt: now.toISOString(),
+    paymentMethod: draft.paymentMethod,
+    installments: draft.installments,
+    productUrl: sanitizeExternalUrl(draft.productUrl ?? optionalUrl),
+    source: 'chat',
+    rawMessage: draft.rawMessage,
+  };
+}
+
 export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [loaded, setLoaded] = useState(false);
@@ -102,6 +145,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [currentUid, setCurrentUid] = useState<string | null>(null);
   const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
   const [familyTransactions, setFamilyTransactions] = useState<FamilyTransaction[]>([]);
+  const [familyGoals, setFamilyGoals] = useState<FamilyGoal[]>([]);
+  const [familyRecurringItems, setFamilyRecurringItems] = useState<FamilyRecurringItem[]>([]);
   const [familySyncStatus, setFamilySyncStatus] = useState<FamilySyncStatus>('idle');
   const [familyError, setFamilyError] = useState<string | null>(null);
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(null);
@@ -182,6 +227,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     if (!loaded || !activeFamilyId) {
       setFamilyMembers([]);
       setFamilyTransactions([]);
+      setFamilyGoals([]);
+      setFamilyRecurringItems([]);
       setFamilySyncStatus('idle');
       return;
     }
@@ -213,6 +260,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           onTransactions: (txs) => {
             if (!active) return;
             setFamilyTransactions(txs);
+            setFamilySyncStatus('live');
+          },
+          onGoals: (goals) => {
+            if (!active) return;
+            setFamilyGoals(goals);
+            setFamilySyncStatus('live');
+          },
+          onRecurringItems: (items) => {
+            if (!active) return;
+            setFamilyRecurringItems(items);
             setFamilySyncStatus('live');
           },
           onError: (err) => {
@@ -423,21 +480,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       const parsedAmount = parsed.kind === 'transaction' ? parsed.draft.amount : undefined;
       if (parsed.kind === 'transaction' && parsedAmount != null) {
         const d = parsed.draft;
-        const newTx: Transaction = {
-          id: makeId('tx'),
-          type: d.type,
-          title: d.title,
-          merchant: d.merchant,
-          amount: parsedAmount,
-          categoryId: d.categoryId,
-          dateISO: d.dateISO,
-          createdAt: now.toISOString(),
-          paymentMethod: d.paymentMethod,
-          installments: d.installments,
-          productUrl: sanitizeExternalUrl(d.productUrl ?? optionalUrl),
-          source: 'chat',
-          rawMessage: d.rawMessage,
-        };
+        const newTx = buildParsedTransaction(d, parsedAmount, optionalUrl, now);
         createdTx = newTx;
         const cat = getCategoryMeta(newTx.categoryId);
         const merchantSuffix =
@@ -644,20 +687,39 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const addRecurringItem = useCallback(
     (item: Omit<RecurringItem, 'id'>) => {
+      const created: RecurringItem = { ...item, id: makeId('rec') };
       persist((prev) => ({
         ...prev,
-        recurringItems: [{ ...item, id: makeId('rec') }, ...prev.recurringItems],
+        recurringItems: [created, ...prev.recurringItems],
       }));
+      const fam = snapshotRef.current.family;
+      if (fam) {
+        void upsertSyncedRecurringItem(
+          fam.familyId,
+          snapshotRef.current.preferences.userName,
+          created,
+        ).catch(() => {});
+      }
     },
     [persist],
   );
 
   const toggleRecurringItem = useCallback(
     (id: string) => {
+      const existing = snapshotRef.current.recurringItems.find((r) => r.id === id);
+      const updated = existing ? { ...existing, active: !existing.active } : null;
       persist((prev) => ({
         ...prev,
         recurringItems: prev.recurringItems.map((r) => (r.id === id ? { ...r, active: !r.active } : r)),
       }));
+      const fam = snapshotRef.current.family;
+      if (fam && updated) {
+        void upsertSyncedRecurringItem(
+          fam.familyId,
+          snapshotRef.current.preferences.userName,
+          updated,
+        ).catch(() => {});
+      }
     },
     [persist],
   );
@@ -668,6 +730,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         recurringItems: prev.recurringItems.filter((r) => r.id !== id),
       }));
+      const fam = snapshotRef.current.family;
+      if (fam) {
+        void deleteSyncedRecurringByLocalId(fam.familyId, id).catch(() => {});
+      }
     },
     [persist],
   );
@@ -691,22 +757,43 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const addGoal = useCallback(
     (goal: Omit<GoalItem, 'id'>) => {
+      const created: GoalItem = { ...goal, id: makeId('goal') };
       persist((prev) => ({
         ...prev,
-        goals: [{ ...goal, id: makeId('goal') }, ...prev.goals],
+        goals: [created, ...prev.goals],
       }));
+      const fam = snapshotRef.current.family;
+      if (fam) {
+        void upsertSyncedGoal(
+          fam.familyId,
+          snapshotRef.current.preferences.userName,
+          created,
+        ).catch(() => {});
+      }
     },
     [persist],
   );
 
   const contributeGoal = useCallback(
     (id: string, delta: number) => {
+      const existing = snapshotRef.current.goals.find((g) => g.id === id);
+      const updated = existing
+        ? { ...existing, currentAmount: Math.max(0, existing.currentAmount + delta) }
+        : null;
       persist((prev) => ({
         ...prev,
         goals: prev.goals.map((g) =>
           g.id === id ? { ...g, currentAmount: Math.max(0, g.currentAmount + delta) } : g,
         ),
       }));
+      const fam = snapshotRef.current.family;
+      if (fam && updated) {
+        void upsertSyncedGoal(
+          fam.familyId,
+          snapshotRef.current.preferences.userName,
+          updated,
+        ).catch(() => {});
+      }
     },
     [persist],
   );
@@ -717,6 +804,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         goals: prev.goals.filter((g) => g.id !== id),
       }));
+      const fam = snapshotRef.current.family;
+      if (fam) {
+        void deleteSyncedGoalByLocalId(fam.familyId, id).catch(() => {});
+      }
     },
     [persist],
   );
@@ -765,6 +856,188 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     }));
   }, [persist]);
 
+  const clearFamilyChatHistory = useCallback(() => {
+    persist((prev) => ({
+      ...prev,
+      familyChatMessages: [
+        {
+          id: makeId('msg-fam-reset'),
+          role: 'assistant',
+          text: 'Chat da Família limpo! Mande um lançamento conjunto ou pergunte "qual nosso saldo?" ou "como estão as metas?".',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    }));
+  }, [persist]);
+
+  const sendFamilyChatMessage = useCallback(
+    (params: {
+      text: string;
+      scopeMemberUid: string | 'all';
+      activeScopeName: string;
+      familyMetrics: FamilyDashboardMetrics;
+      optionalUrl?: string;
+    }): { createdTx?: Transaction } => {
+      const safeOptionalUrl = sanitizeExternalUrl(params.optionalUrl);
+      const combined =
+        safeOptionalUrl && !params.text.includes(safeOptionalUrl)
+          ? `${params.text.trim()} ${safeOptionalUrl}`.trim()
+          : params.text.trim();
+
+      if (!combined) return {};
+
+      const now = new Date();
+      const userMsg: ChatMessage = {
+        id: makeId('msg-fu'),
+        role: 'user',
+        text: combined,
+        createdAt: now.toISOString(),
+      };
+
+      const prevMsgs = snapshotRef.current.familyChatMessages ?? [];
+      const lastMsg = prevMsgs[prevMsgs.length - 1];
+      const pendingDraft: ParsedTransactionDraft | null =
+        lastMsg?.role === 'assistant' && lastMsg.pendingDraft ? lastMsg.pendingDraft : null;
+
+      const parsed = parseChatInput(combined, pendingDraft, now);
+      let createdTx: Transaction | undefined;
+      let assistantMsg: ChatMessage;
+
+      const parsedAmount = parsed.kind === 'transaction' ? parsed.draft.amount : undefined;
+      if (parsed.kind === 'transaction' && parsedAmount != null) {
+        const newTx = buildParsedTransaction(parsed.draft, parsedAmount, params.optionalUrl, now);
+        createdTx = newTx;
+        const cat = getCategoryMeta(newTx.categoryId);
+        const merchantSuffix =
+          newTx.merchant && newTx.merchant.toLowerCase() !== newTx.title.toLowerCase()
+            ? ` (${newTx.merchant})`
+            : '';
+        const linkNote = newTx.productUrl ? ' com link salvo' : '';
+        assistantMsg = {
+          id: makeId('msg-fa'),
+          role: 'assistant',
+          text: `Registrado para você e somado na família! ${newTx.title}${merchantSuffix} • ${formatSignedBRL(newTx.amount, newTx.type)} em ${cat.label}${linkNote}.`,
+          createdAt: new Date(now.getTime() + 1).toISOString(),
+          transactionId: newTx.id,
+        };
+      } else if (parsed.kind === 'needs_amount' || parsed.kind === 'needs_title') {
+        assistantMsg = {
+          id: makeId('msg-fa'),
+          role: 'assistant',
+          text: parsed.missingPrompt,
+          createdAt: new Date(now.getTime() + 1).toISOString(),
+          pendingDraft: parsed.draft,
+        };
+      } else if (parsed.kind === 'attach_link') {
+        const recentTx = [...snapshotRef.current.transactions].sort((a, b) =>
+          a.createdAt < b.createdAt ? 1 : -1,
+        )[0];
+        if (recentTx) {
+          persist((prev) => ({
+            ...prev,
+            transactions: prev.transactions.map((t) =>
+              t.id === recentTx.id ? { ...t, productUrl: parsed.productUrl } : t,
+            ),
+            familyChatMessages: [
+              ...(prev.familyChatMessages ?? []),
+              userMsg,
+              {
+                id: makeId('msg-fa'),
+                role: 'assistant',
+                text: `Link anexado ao lançamento "${recentTx.title}"!`,
+                createdAt: new Date(now.getTime() + 1).toISOString(),
+                transactionId: recentTx.id,
+              },
+            ],
+          }));
+          const fam = snapshotRef.current.family;
+          if (fam) {
+            void upsertSyncedTransaction(
+              fam.familyId,
+              snapshotRef.current.preferences.userName,
+              { ...recentTx, productUrl: parsed.productUrl },
+            ).catch(() => {});
+          }
+          return {};
+        }
+        assistantMsg = {
+          id: makeId('msg-fa'),
+          role: 'assistant',
+          text: 'Recebi o link! Me diga também o item e o valor (ex: "camiseta 200 reais") para eu registrar.',
+          createdAt: new Date(now.getTime() + 1).toISOString(),
+        };
+      } else if (parsed.kind === 'query') {
+        const reply = buildFamilyChatReply({
+          rawText: combined,
+          queryScope: parsed.scope,
+          categoryId: parsed.categoryId,
+          selectedMemberUid: params.scopeMemberUid,
+          activeScopeName: params.activeScopeName,
+          familyMetrics: params.familyMetrics,
+          transactions: familyTransactions,
+          now,
+        });
+        assistantMsg = {
+          id: makeId('msg-fa'),
+          role: 'assistant',
+          text: reply.text,
+          createdAt: new Date(now.getTime() + 1).toISOString(),
+          querySummary: reply.querySummary,
+        };
+      } else if (parsed.kind === 'help') {
+        assistantMsg = {
+          id: makeId('msg-fa'),
+          role: 'assistant',
+          text: 'No Chat da Família você pode registrar gastos/ganhos conjuntos ("comprei mercado 180", "recebi freela 500") ou perguntar sobre o escopo selecionado: "qual nosso saldo?", "quanto gastamos hoje?", "como estão as metas?", "quais os fixos?".',
+          createdAt: new Date(now.getTime() + 1).toISOString(),
+        };
+      } else {
+        const extraReply = buildFamilyChatReply({
+          rawText: combined,
+          selectedMemberUid: params.scopeMemberUid,
+          activeScopeName: params.activeScopeName,
+          familyMetrics: params.familyMetrics,
+          transactions: familyTransactions,
+          now,
+        });
+        const looksLikeExtraFamilyQuery = /\b(meta|metas|investimento|investimentos|guardado|fixo|fixos|recorrencia|recorrente|mensalidade|parcela|parcelas|parcelamento|parcelamentos)\b/i.test(
+          combined.normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
+        );
+        assistantMsg = looksLikeExtraFamilyQuery
+          ? {
+              id: makeId('msg-fa'),
+              role: 'assistant',
+              text: extraReply.text,
+              createdAt: new Date(now.getTime() + 1).toISOString(),
+              querySummary: extraReply.querySummary,
+            }
+          : {
+              id: makeId('msg-fa'),
+              role: 'assistant',
+              text: 'Não peguei o valor ou o item dessa vez. Tente mandar assim: "comprei pizza 90 reais", "recebi pix 200" ou "qual nosso saldo?".',
+              createdAt: new Date(now.getTime() + 1).toISOString(),
+            };
+      }
+
+      persist((prev) => ({
+        ...prev,
+        transactions: createdTx ? [createdTx, ...prev.transactions] : prev.transactions,
+        familyChatMessages: [...(prev.familyChatMessages ?? []), userMsg, assistantMsg],
+      }));
+
+      if (createdTx && snapshotRef.current.family) {
+        void upsertSyncedTransaction(
+          snapshotRef.current.family.familyId,
+          snapshotRef.current.preferences.userName,
+          createdTx,
+        ).catch(() => {});
+      }
+
+      return { createdTx };
+    },
+    [familyTransactions, persist],
+  );
+
   const clearAllData = useCallback(async () => {
     const fam = snapshotRef.current.family;
     if (fam) {
@@ -775,6 +1048,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setSnapshot(clean);
     setFamilyMembers([]);
     setFamilyTransactions([]);
+    setFamilyGoals([]);
+    setFamilyRecurringItems([]);
     setFamilySyncStatus('idle');
     setFamilyError(null);
   }, []);
@@ -894,6 +1169,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     }));
     setFamilyMembers([]);
     setFamilyTransactions([]);
+    setFamilyGoals([]);
+    setFamilyRecurringItems([]);
     setFamilySyncStatus('idle');
     setFamilyError(null);
   }, [persist]);
@@ -932,11 +1209,15 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       togglePaymentMethod,
       deletePaymentMethod,
       clearChatHistory,
+      clearFamilyChatHistory,
+      sendFamilyChatMessage,
       clearAllData,
       getTransactionById,
       currentUid,
       familyMembers,
       familyTransactions,
+      familyGoals,
+      familyRecurringItems,
       familySyncStatus,
       familyError,
       pendingInviteCode,
@@ -975,11 +1256,15 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       togglePaymentMethod,
       deletePaymentMethod,
       clearChatHistory,
+      clearFamilyChatHistory,
+      sendFamilyChatMessage,
       clearAllData,
       getTransactionById,
       currentUid,
       familyMembers,
       familyTransactions,
+      familyGoals,
+      familyRecurringItems,
       familySyncStatus,
       familyError,
       pendingInviteCode,
