@@ -10,6 +10,7 @@ import {
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { DonutChart } from '@/components/DonutChart';
+import { FAMILY_GREEN_FILL, getFamilyGreenInk } from '@/components/family/familyTheme';
 import { PressableScale } from '@/components/PressableScale';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { TransactionRow } from '@/components/TransactionRow';
@@ -22,7 +23,6 @@ import { formatBRL, formatPercent, pluralizePt } from '@/utils/formatters';
 interface FamilyOverviewViewProps {
   familyMetrics: FamilyDashboardMetrics;
   selectedMemberUid: string | 'all';
-  activeScopeName: string;
   currentUid: string | null;
   memberColorMap: Map<string, string>;
   onSelectMember: (uid: string | 'all') => void;
@@ -36,7 +36,6 @@ interface FamilyOverviewViewProps {
 export function FamilyOverviewView({
   familyMetrics,
   selectedMemberUid,
-  activeScopeName,
   currentUid,
   memberColorMap,
   onSelectMember,
@@ -47,6 +46,7 @@ export function FamilyOverviewView({
   onOpenNewTransaction,
 }: FamilyOverviewViewProps) {
   const { palette } = useFinance();
+  const greenInk = getFamilyGreenInk(palette);
   const [activeTab, setActiveTab] = useState<TransactionType>('income');
   const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId | null>(null);
 
@@ -61,7 +61,7 @@ export function FamilyOverviewView({
     <View style={styles.container}>
       <SegmentedControl value={activeTab} onChange={setActiveTab} />
 
-      {/* Main KPI Card (Mirrors Início) */}
+      {/* Main KPI Card (Mirrors Solo Início) */}
       <View
         style={[
           styles.card,
@@ -70,9 +70,7 @@ export function FamilyOverviewView({
         <View style={styles.kpiTop}>
           <View style={styles.kpiLeft}>
             <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-              {isIncome
-                ? `TOTAL RECEBIDO (${activeScopeName.toUpperCase()})`
-                : `TOTAL GASTO (${activeScopeName.toUpperCase()})`}
+              {isIncome ? 'TOTAL RECEBIDO' : 'TOTAL GASTO'}
             </Text>
             <Text style={[styles.kpiValue, { color: palette.textPrimary }]}>
               {formatBRL(mainAmount)}
@@ -80,9 +78,9 @@ export function FamilyOverviewView({
           </View>
           <View style={[styles.iconTile, { backgroundColor: palette.brandGreenSoft }]}>
             {isIncome ? (
-              <DollarSign size={20} color={palette.brandGreenText} strokeWidth={2.2} />
+              <DollarSign size={20} color={greenInk} strokeWidth={2.2} />
             ) : (
-              <Wallet size={20} color={palette.brandGreenText} strokeWidth={2.2} />
+              <Wallet size={20} color={greenInk} strokeWidth={2.2} />
             )}
           </View>
         </View>
@@ -101,13 +99,13 @@ export function FamilyOverviewView({
             {trendPct >= 0 ? (
               <ArrowUpRight
                 size={13}
-                color={isIncome ? palette.brandGreenText : palette.brandCoralText}
+                color={isIncome ? greenInk : palette.brandCoralText}
                 strokeWidth={2.2}
               />
             ) : (
               <ArrowDownRight
                 size={13}
-                color={isIncome ? palette.brandCoralText : palette.brandGreenText}
+                color={isIncome ? palette.brandCoralText : greenInk}
                 strokeWidth={2.2}
               />
             )}
@@ -117,7 +115,7 @@ export function FamilyOverviewView({
                 {
                   color:
                     isIncome && trendPct >= 0
-                      ? palette.brandGreenText
+                      ? greenInk
                       : palette.brandCoralText,
                 },
               ]}>
@@ -128,23 +126,20 @@ export function FamilyOverviewView({
         </View>
       </View>
 
-      {/* Two-Column Action Cards */}
+      {/* Two-Column Quick Action Cards */}
       <View style={styles.actionGrid}>
         <PressableScale
           onPress={onOpenChat}
-          style={[
-            styles.actionCard,
-            {
-              backgroundColor: isIncome ? palette.brandGreen : palette.brandCoral,
-              borderColor: isIncome ? palette.brandGreen : palette.brandCoral,
-            },
-          ]}
+            style={[
+              styles.actionCard,
+              {
+                backgroundColor: isIncome ? FAMILY_GREEN_FILL : palette.brandCoral,
+                borderColor: isIncome ? FAMILY_GREEN_FILL : palette.brandCoral,
+              },
+            ]}
           accessibilityRole="button">
-          <MessageSquarePlus size={24} color="#FFFFFF" strokeWidth={2} />
+          <MessageSquarePlus size={22} color="#FFFFFF" strokeWidth={2} />
           <Text style={styles.actionPrimaryTitle}>Registrar no Chat</Text>
-          <Text style={styles.actionPrimarySub}>
-            {isIncome ? 'Receita conjunta ou sua' : 'Ex: pizza 85 + link'}
-          </Text>
         </PressableScale>
 
         <PressableScale
@@ -154,9 +149,9 @@ export function FamilyOverviewView({
             { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
           ]}
           accessibilityRole="button">
-          <History size={24} color={palette.textPrimary} strokeWidth={2} />
+          <History size={22} color={palette.textPrimary} strokeWidth={2} />
           <Text style={[styles.actionSecondaryTitle, { color: palette.textPrimary }]}>
-            {isIncome ? 'Histórico de Receitas' : 'Histórico de Gastos'}
+            {isIncome ? 'Receitas' : 'Gastos'}
           </Text>
         </PressableScale>
       </View>
@@ -171,44 +166,34 @@ export function FamilyOverviewView({
           <View style={styles.kpiTop}>
             <View style={styles.kpiLeft}>
               <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-                SALDO DO MÊS ({activeScopeName.toUpperCase()})
+                SALDO DO MÊS
               </Text>
               <Text
                 style={[
                   styles.kpiValue,
                   {
                     color:
-                      metrics.balance >= 0 ? palette.brandGreenText : palette.brandCoralText,
+                      metrics.balance >= 0 ? greenInk : palette.brandCoralText,
                   },
                 ]}>
                 {formatBRL(metrics.balance)}
               </Text>
             </View>
             <View style={[styles.iconTile, { backgroundColor: palette.brandGreenSoft }]}>
-              <Wallet size={20} color={palette.brandGreenText} strokeWidth={2.2} />
+              <Wallet size={20} color={greenInk} strokeWidth={2.2} />
             </View>
           </View>
-          <Text style={[styles.helperCopy, { color: palette.textSecondary }]}>
-            Saldo considerando entradas ({formatBRL(metrics.incomeTotal)}) e saídas ({formatBRL(metrics.expenseTotal)}) em {activeScopeName}
-          </Text>
         </View>
       ) : null}
 
-      {/* Per-Member Individual Breakdown Card */}
+      {/* Per-Member Summary Card */}
       {familyMetrics.memberSummaries.length > 0 ? (
         <View
           style={[
             styles.card,
             { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
           ]}>
-          <View style={styles.cardHeader}>
-            <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-              CADA PESSOA SEPARADO
-            </Text>
-            <Text style={[styles.tapHint, { color: palette.textMuted }]}>
-              {selectedMemberUid === 'all' ? 'Toque para filtrar' : 'Toque para ver juntos'}
-            </Text>
-          </View>
+          <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>POR PESSOA</Text>
 
           <View style={styles.membersList}>
             {familyMetrics.memberSummaries.map((m, idx) => {
@@ -241,36 +226,24 @@ export function FamilyOverviewView({
                         styles.memberBalance,
                         {
                           color:
-                            m.balance >= 0 ? palette.brandGreenText : palette.brandCoralText,
+                            m.balance >= 0 ? greenInk : palette.brandCoralText,
                         },
                       ]}>
-                      Saldo {formatBRL(m.balance)}
+                      {formatBRL(m.balance)}
                     </Text>
                   </View>
 
                   <View style={styles.memberNumbersRow}>
-                    <Text style={[styles.memberNumItem, { color: palette.brandGreenText }]}>
+                    <Text style={[styles.memberNumItem, { color: greenInk }]}>
                       +{formatBRL(m.incomeTotal)}
                     </Text>
                     <Text style={[styles.memberNumItem, { color: palette.brandCoralText }]}>
                       -{formatBRL(m.expenseTotal)}
                     </Text>
                     <Text style={[styles.memberNumItem, { color: palette.textMuted }]}>
-                      {m.expenseSharePct}% gastos • {pluralizePt(m.txCount, 'item', 'itens')}
+                      {m.expenseSharePct}% • {pluralizePt(m.txCount, 'item', 'itens')}
                     </Text>
                   </View>
-
-                  {m.goalsCount > 0 || m.recurringExpenseTotal > 0 ? (
-                    <Text style={[styles.memberSubMeta, { color: palette.textSecondary }]}>
-                      {m.goalsCount > 0
-                        ? `Metas: ${formatBRL(m.goalsTotalSaved)}/${formatBRL(m.goalsTotalTarget)}`
-                        : ''}
-                      {m.goalsCount > 0 && m.recurringExpenseTotal > 0 ? ' • ' : ''}
-                      {m.recurringExpenseTotal > 0
-                        ? `Fixos: ${formatBRL(m.recurringExpenseTotal)}/mês`
-                        : ''}
-                    </Text>
-                  ) : null}
                 </PressableScale>
               );
             })}
@@ -286,9 +259,7 @@ export function FamilyOverviewView({
         ]}>
         <View style={styles.cardHeader}>
           <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-            {isIncome
-              ? `RECEITAS RECENTES (${activeScopeName.toUpperCase()})`
-              : `ÚLTIMAS TRANSAÇÕES (${activeScopeName.toUpperCase()})`}
+            {isIncome ? 'RECEITAS RECENTES' : 'ÚLTIMAS TRANSAÇÕES'}
           </Text>
           <PressableScale onPress={() => onOpenHistory(isIncome ? 'income' : 'expense')}>
             <Text style={[styles.seeAllText, { color: palette.textPrimary }]}>Ver todas</Text>
@@ -298,15 +269,8 @@ export function FamilyOverviewView({
         {recentList.length === 0 ? (
           <View style={styles.emptyBox}>
             <Text style={[styles.emptyCopy, { color: palette.textSecondary }]}>
-              Nenhum lançamento neste período ainda.
+              Nenhum lançamento no período
             </Text>
-            <PressableScale
-              onPress={onOpenChat}
-              style={[styles.emptyCta, { backgroundColor: palette.brandGreenSoft }]}>
-              <Text style={[styles.emptyCtaText, { color: palette.brandGreenText }]}>
-                Registrar pelo Chat IA
-              </Text>
-            </PressableScale>
           </View>
         ) : (
           recentList.map((tx, idx) => (
@@ -326,9 +290,9 @@ export function FamilyOverviewView({
         <PressableScale
           onPress={() => onOpenNewTransaction(activeTab)}
           style={[styles.manualAddRow, { borderTopColor: palette.borderSubtle }]}>
-          <Plus size={15} color={palette.brandGreenText} strokeWidth={2.2} />
-          <Text style={[styles.manualAddText, { color: palette.brandGreenText }]}>
-            Ou adicionar manualmente
+          <Plus size={15} color={greenInk} strokeWidth={2.2} />
+          <Text style={[styles.manualAddText, { color: greenInk }]}>
+            Adicionar lançamento
           </Text>
         </PressableScale>
       </View>
@@ -343,7 +307,7 @@ export function FamilyOverviewView({
             ]}>
             <View style={styles.cardHeader}>
               <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-                LIMITE DE GASTOS ({activeScopeName.toUpperCase()})
+                LIMITE DE GASTOS
               </Text>
               {familyMetrics.combinedMonthlyLimit > 0 ? (
                 <View style={[styles.pctBadge, { backgroundColor: palette.bgSubtle }]}>
@@ -353,7 +317,9 @@ export function FamilyOverviewView({
                 </View>
               ) : (
                 <PressableScale onPress={onOpenAnalytics}>
-                  <Text style={[styles.seeAllText, { color: palette.textPrimary }]}>Definir</Text>
+                  <Text style={[styles.seeAllText, { color: greenInk }]}>
+                    Definir
+                  </Text>
                 </PressableScale>
               )}
             </View>
@@ -367,7 +333,7 @@ export function FamilyOverviewView({
                       {
                         width: `${Math.round(limitFillRatio * 100)}%`,
                         backgroundColor:
-                          metrics.limitUsedPct > 100 ? palette.brandForest : palette.brandGreen,
+                          metrics.limitUsedPct > 100 ? palette.brandCoral : palette.brandGreen,
                       },
                     ]}
                   />
@@ -392,7 +358,7 @@ export function FamilyOverviewView({
                         {
                           color:
                             metrics.limitAvailable >= 0
-                              ? palette.brandGreenText
+                              ? greenInk
                               : palette.brandCoralText,
                         },
                       ]}>
@@ -403,7 +369,7 @@ export function FamilyOverviewView({
               </>
             ) : (
               <Text style={[styles.helperCopy, { color: palette.textSecondary }]}>
-                Nenhum limite mensal definido ainda. Toque em Definir para acompanhar o orçamento conjunto ou individual.
+                Sem limite definido
               </Text>
             )}
           </View>
@@ -414,7 +380,7 @@ export function FamilyOverviewView({
               { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
             ]}>
             <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-              GASTOS POR CATEGORIA ({activeScopeName.toUpperCase()})
+              GASTOS POR CATEGORIA
             </Text>
 
             <View style={styles.donutContainer}>
@@ -425,10 +391,6 @@ export function FamilyOverviewView({
                 onSelectCategory={setSelectedCategoryId}
               />
             </View>
-
-            <Text style={[styles.helperCopy, { color: palette.textSecondary }]}>
-              Toque nas categorias para ver detalhes ou filtrar
-            </Text>
 
             <View style={styles.catList}>
               {metrics.categoryBreakdown.map((item) => {
@@ -490,7 +452,6 @@ const styles = StyleSheet.create({
   card: { borderRadius: Radii.lg, borderWidth: 1, padding: 18, gap: 10 },
   cardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionLabel: { fontFamily: FontFamily.bold, fontSize: 11, letterSpacing: 0.8 },
-  tapHint: { fontFamily: FontFamily.medium, fontSize: 11 },
   kpiTop: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -526,23 +487,18 @@ const styles = StyleSheet.create({
   actionGrid: { flexDirection: 'row', gap: 12 },
   actionCard: {
     flex: 1,
-    minHeight: 112,
+    minHeight: 88,
     borderRadius: Radii.lg,
     borderWidth: 1,
     padding: 16,
     justifyContent: 'center',
-    gap: 6,
+    gap: 8,
   },
-  actionPrimaryTitle: { fontFamily: FontFamily.bold, fontSize: 15, color: '#FFFFFF' },
-  actionPrimarySub: {
-    fontFamily: FontFamily.medium,
-    fontSize: 12,
-    color: 'rgba(255,255,255,0.88)',
-  },
-  actionSecondaryTitle: { fontFamily: FontFamily.bold, fontSize: 15, lineHeight: 20 },
-  helperCopy: { fontFamily: FontFamily.medium, fontSize: 12, lineHeight: 17 },
-  membersList: { gap: 4 },
-  memberRow: { paddingVertical: 10, paddingHorizontal: 10, borderRadius: Radii.md, gap: 4 },
+  actionPrimaryTitle: { fontFamily: FontFamily.bold, fontSize: 14, color: '#FFFFFF' },
+  actionSecondaryTitle: { fontFamily: FontFamily.bold, fontSize: 14 },
+  helperCopy: { fontFamily: FontFamily.medium, fontSize: 13 },
+  membersList: { gap: 2 },
+  memberRow: { paddingVertical: 10, paddingHorizontal: 8, borderRadius: Radii.md, gap: 4 },
   memberRowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   memberIdentity: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   memberAvatarDot: { width: 10, height: 10, borderRadius: Radii.pill },
@@ -550,16 +506,14 @@ const styles = StyleSheet.create({
   memberBalance: { fontFamily: FontFamily.bold, fontSize: 13, fontVariant: ['tabular-nums'] },
   memberNumbersRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingLeft: 18 },
   memberNumItem: { fontFamily: FontFamily.semiBold, fontSize: 12, fontVariant: ['tabular-nums'] },
-  memberSubMeta: { fontFamily: FontFamily.medium, fontSize: 11, paddingLeft: 18 },
   seeAllText: { fontFamily: FontFamily.semiBold, fontSize: 13 },
-  emptyBox: { paddingVertical: 14, alignItems: 'center', gap: 10 },
-  emptyCopy: { fontFamily: FontFamily.medium, fontSize: 13, textAlign: 'center' },
-  emptyCta: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: Radii.pill },
-  emptyCtaText: { fontFamily: FontFamily.bold, fontSize: 12 },
+  emptyBox: { paddingVertical: 14, alignItems: 'center' },
+  emptyCopy: { fontFamily: FontFamily.medium, fontSize: 13 },
   manualAddRow: {
     borderTopWidth: 1,
     paddingTop: 12,
     marginTop: 4,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

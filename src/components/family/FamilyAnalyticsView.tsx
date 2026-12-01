@@ -2,6 +2,7 @@ import { Pencil } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { DonutChart } from '@/components/DonutChart';
+import { FAMILY_GREEN_FILL, getFamilyGreenInk } from '@/components/family/familyTheme';
 import { PressableScale } from '@/components/PressableScale';
 import { FontFamily, Radii } from '@/constants/theme';
 import { useFinance } from '@/context/FinanceContext';
@@ -12,7 +13,6 @@ import { formatBRL, formatPercent, pluralizePt } from '@/utils/formatters';
 interface FamilyAnalyticsViewProps {
   familyMetrics: FamilyDashboardMetrics;
   selectedMemberUid: string | 'all';
-  activeScopeName: string;
   currentUid: string | null;
   onSelectMember: (uid: string | 'all') => void;
   onOpenCategoryHistory: (categoryId: CategoryId) => void;
@@ -21,12 +21,12 @@ interface FamilyAnalyticsViewProps {
 export function FamilyAnalyticsView({
   familyMetrics,
   selectedMemberUid,
-  activeScopeName,
   currentUid,
   onSelectMember,
   onOpenCategoryHistory,
 }: FamilyAnalyticsViewProps) {
   const { palette, snapshot, setMonthlyLimit } = useFinance();
+  const greenInk = getFamilyGreenInk(palette);
   const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId | null>(null);
   const [editingLimit, setEditingLimit] = useState(false);
   const [limitDraft, setLimitDraft] = useState(String(snapshot.preferences.monthlyLimit));
@@ -67,13 +67,13 @@ export function FamilyAnalyticsView({
           { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
         ]}>
         <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-          FLUXO DO PERÍODO ({activeScopeName.toUpperCase()})
+          FLUXO DO PERÍODO
         </Text>
 
         <View style={styles.flowRow}>
           <View style={styles.flowMeta}>
             <Text style={[styles.flowLabel, { color: palette.textPrimary }]}>Entradas</Text>
-            <Text style={[styles.flowVal, { color: palette.brandGreenText }]}>
+            <Text style={[styles.flowVal, { color: greenInk }]}>
               {formatBRL(metrics.incomeTotal)}
             </Text>
           </View>
@@ -111,19 +111,14 @@ export function FamilyAnalyticsView({
         </View>
       </View>
 
-      {/* Comparativo por Pessoa */}
+      {/* Comparativo entre membros */}
       {familyMetrics.memberSummaries.length > 0 ? (
         <View
           style={[
             styles.card,
             { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
           ]}>
-          <View style={styles.cardHeader}>
-            <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-              COMPARATIVO ENTRE MEMBROS
-            </Text>
-            <Text style={[styles.helper, { color: palette.textMuted }]}>Toque para focar</Text>
-          </View>
+          <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>POR MEMBRO</Text>
 
           {familyMetrics.memberSummaries.map((m) => {
             const isSelected = selectedMemberUid === m.uid;
@@ -134,7 +129,11 @@ export function FamilyAnalyticsView({
                 onPress={() => onSelectMember(isSelected ? 'all' : m.uid)}
                 style={[
                   styles.memberCompRow,
-                  isSelected && { backgroundColor: palette.brandGreenSoft, borderRadius: Radii.md, paddingHorizontal: 8 },
+                  isSelected && {
+                    backgroundColor: palette.brandGreenSoft,
+                    borderRadius: Radii.md,
+                    paddingHorizontal: 8,
+                  },
                 ]}>
                 <View style={styles.flowMeta}>
                   <View style={styles.catLeft}>
@@ -145,7 +144,7 @@ export function FamilyAnalyticsView({
                     </Text>
                   </View>
                   <Text style={[styles.helper, { color: palette.textSecondary }]}>
-                    {m.expenseSharePct}% dos gastos
+                    {m.expenseSharePct}%
                   </Text>
                 </View>
                 <View style={[styles.barTrack, { backgroundColor: palette.bgSubtle }]}>
@@ -160,7 +159,7 @@ export function FamilyAnalyticsView({
                   />
                 </View>
                 <View style={styles.flowMeta}>
-                  <Text style={[styles.helper, { color: palette.brandGreenText }]}>
+                  <Text style={[styles.helper, { color: greenInk }]}>
                     +{formatBRL(m.incomeTotal)}
                   </Text>
                   <Text style={[styles.helper, { color: palette.brandCoralText }]}>
@@ -181,9 +180,7 @@ export function FamilyAnalyticsView({
         ]}>
         <View style={styles.cardHeader}>
           <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-            {selectedMemberUid === 'all'
-              ? 'LIMITE MENSAL COMBINADO'
-              : `LIMITE MENSAL • ${activeScopeName.toUpperCase()}`}
+            LIMITE MENSAL
           </Text>
           {canEditOwnLimit ? (
             <PressableScale
@@ -192,8 +189,8 @@ export function FamilyAnalyticsView({
                 setEditingLimit((v) => !v);
               }}
               style={styles.editTrigger}>
-              <Pencil size={13} color={palette.brandGreenText} />
-              <Text style={[styles.editTriggerText, { color: palette.brandGreenText }]}>
+              <Pencil size={13} color={greenInk} />
+              <Text style={[styles.editTriggerText, { color: greenInk }]}>
                 {editingLimit ? 'Cancelar' : 'Ajustar'}
               </Text>
             </PressableScale>
@@ -217,7 +214,7 @@ export function FamilyAnalyticsView({
             />
             <PressableScale
               onPress={saveLimit}
-              style={[styles.saveLimitBtn, { backgroundColor: palette.brandGreen }]}>
+              style={[styles.saveLimitBtn, { backgroundColor: FAMILY_GREEN_FILL }]}>
               <Text style={styles.saveLimitText}>Salvar</Text>
             </PressableScale>
           </View>
@@ -225,14 +222,14 @@ export function FamilyAnalyticsView({
           <Text style={[styles.bigNumber, { color: palette.textPrimary }]}>
             {familyMetrics.combinedMonthlyLimit > 0
               ? formatBRL(familyMetrics.combinedMonthlyLimit)
-              : 'Sem limite definido'}
+              : 'Sem limite'}
           </Text>
         )}
 
         <Text style={[styles.helper, { color: palette.textSecondary }]}>
           {familyMetrics.combinedMonthlyLimit > 0
-            ? `Uso atual: ${metrics.limitUsedPct}% (${formatBRL(metrics.expenseTotal)} gastos)`
-            : `Total gasto no período: ${formatBRL(metrics.expenseTotal)}`}
+            ? `${metrics.limitUsedPct}% usado • ${formatBRL(metrics.expenseTotal)} gastos`
+            : `${formatBRL(metrics.expenseTotal)} gastos no período`}
         </Text>
       </View>
 
@@ -243,7 +240,7 @@ export function FamilyAnalyticsView({
           { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
         ]}>
         <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-          DISTRIBUIÇÃO POR CATEGORIA ({activeScopeName.toUpperCase()})
+          DISTRIBUIÇÃO POR CATEGORIA
         </Text>
         <View style={styles.donutWrap}>
           <DonutChart
@@ -276,11 +273,11 @@ export function FamilyAnalyticsView({
           { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
         ]}>
         <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-          ONDE MAIS GASTARAM ({activeScopeName.toUpperCase()})
+          PRINCIPAIS DESTINOS
         </Text>
         {topMerchants.length === 0 ? (
           <Text style={[styles.helper, { color: palette.textSecondary }]}>
-            Sem gastos registrados neste período.
+            Sem gastos no período
           </Text>
         ) : (
           topMerchants.map((m) => (
@@ -314,7 +311,7 @@ const styles = StyleSheet.create({
   flowVal: { fontFamily: FontFamily.bold, fontSize: 14, fontVariant: ['tabular-nums'] },
   barTrack: { height: 10, borderRadius: Radii.pill, overflow: 'hidden' },
   barFill: { height: '100%', borderRadius: Radii.pill },
-  editTrigger: { flexDirection: 'row', alignItems: 'center', gap: 5, padding: 4 },
+  editTrigger: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 36, padding: 4 },
   editTriggerText: { fontFamily: FontFamily.bold, fontSize: 12 },
   bigNumber: {
     fontFamily: FontFamily.extraBold,
@@ -325,16 +322,17 @@ const styles = StyleSheet.create({
   limitEditRow: { flexDirection: 'row', gap: 8 },
   limitInput: {
     flex: 1,
-    height: 44,
+    minWidth: 0,
+    height: 46,
     borderRadius: Radii.md,
     borderWidth: 1,
     paddingHorizontal: 14,
     fontFamily: FontFamily.bold,
-    fontSize: 15,
+    fontSize: 16,
     fontVariant: ['tabular-nums'],
   },
   saveLimitBtn: {
-    height: 44,
+    height: 46,
     paddingHorizontal: 18,
     borderRadius: Radii.md,
     alignItems: 'center',
@@ -346,6 +344,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 42,
     paddingVertical: 6,
   },
   catLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },

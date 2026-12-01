@@ -11,14 +11,12 @@ import { formatBRL, pluralizePt } from '@/utils/formatters';
 interface FamilyCategoriesViewProps {
   transactions: FamilyTransaction[];
   selectedMemberUid: string | 'all';
-  activeScopeName: string;
   onSelectCategory: (categoryId: CategoryId) => void;
 }
 
 export function FamilyCategoriesView({
   transactions,
   selectedMemberUid,
-  activeScopeName,
   onSelectCategory,
 }: FamilyCategoriesViewProps) {
   const { palette } = useFinance();
@@ -30,10 +28,6 @@ export function FamilyCategoriesView({
 
   return (
     <View style={styles.container}>
-      <Text style={[styles.hint, { color: palette.textSecondary }]}>
-        Categorias em {activeScopeName}. Toque em qualquer uma para abrir o histórico filtrado.
-      </Text>
-
       {rows.map((cat) => (
         <PressableScale
           key={cat.categoryId}
@@ -65,18 +59,19 @@ export function FamilyCategoriesView({
 
 const styles = StyleSheet.create({
   container: { gap: 10 },
-  hint: { fontFamily: FontFamily.medium, fontSize: 12, paddingHorizontal: 2 },
   card: {
     borderRadius: Radii.lg,
     borderWidth: 1,
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    minHeight: 62,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
   },
-  left: { gap: 6, alignItems: 'flex-start' },
-  pill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: Radii.pill },
+  left: { gap: 5, alignItems: 'flex-start' },
+  pill: { paddingHorizontal: 12, paddingVertical: 4, borderRadius: Radii.pill },
   pillText: { fontFamily: FontFamily.bold, fontSize: 12, color: '#FFFFFF' },
   countText: { fontFamily: FontFamily.medium, fontSize: 12 },
   right: { flexDirection: 'row', alignItems: 'center', gap: 6 },

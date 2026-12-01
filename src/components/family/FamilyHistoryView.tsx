@@ -1,6 +1,7 @@
 import { Link2, Search, X } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { FAMILY_GREEN_FILL, getFamilyGreenInk } from '@/components/family/familyTheme';
 import { PressableScale } from '@/components/PressableScale';
 import { TransactionRow } from '@/components/TransactionRow';
 import { FontFamily, Radii } from '@/constants/theme';
@@ -14,7 +15,6 @@ export type FamilyHistoryFilter = 'all' | 'income' | 'expense' | 'with_link';
 
 interface FamilyHistoryViewProps {
   transactions: FamilyTransaction[];
-  activeScopeName: string;
   currentUid: string | null;
   memberColorMap: Map<string, string>;
   filter: FamilyHistoryFilter;
@@ -26,7 +26,6 @@ interface FamilyHistoryViewProps {
 
 export function FamilyHistoryView({
   transactions,
-  activeScopeName,
   currentUid,
   memberColorMap,
   filter,
@@ -36,6 +35,7 @@ export function FamilyHistoryView({
   onPressTransaction,
 }: FamilyHistoryViewProps) {
   const { palette } = useFinance();
+  const greenInk = getFamilyGreenInk(palette);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
 
@@ -76,7 +76,7 @@ export function FamilyHistoryView({
           onChangeText={setSearchQuery}
           onFocus={() => setSearchFocused(true)}
           onBlur={() => setSearchFocused(false)}
-          placeholder="Buscar item, loja, categoria, pessoa ou link..."
+          placeholder="Buscar item, categoria ou pessoa..."
           placeholderTextColor={palette.textMuted}
           style={[styles.searchInput, { color: palette.textPrimary }]}
         />
@@ -104,8 +104,8 @@ export function FamilyHistoryView({
               style={[
                 styles.filterChip,
                 {
-                  backgroundColor: active ? palette.brandForest : palette.bgSurface,
-                  borderColor: active ? palette.brandForest : palette.borderSubtle,
+                  backgroundColor: active ? FAMILY_GREEN_FILL : palette.bgSurface,
+                  borderColor: active ? FAMILY_GREEN_FILL : palette.borderSubtle,
                 },
               ]}>
               {f.id === 'with_link' ? (
@@ -139,18 +139,14 @@ export function FamilyHistoryView({
         ) : null}
       </View>
 
-      <View
-        style={[
-          styles.summaryRow,
-          { backgroundColor: palette.bgSubtle },
-        ]}>
+      <View style={styles.summaryRow}>
         <Text style={[styles.summaryLabel, { color: palette.textSecondary }]}>
-          {activeScopeName} • {pluralizePt(filtered.length, 'lançamento', 'lançamentos')}
+          {pluralizePt(filtered.length, 'lançamento', 'lançamentos')}
         </Text>
         <Text
           style={[
             styles.summaryVal,
-            { color: sumTotal >= 0 ? palette.brandGreenText : palette.brandCoralText },
+            { color: sumTotal >= 0 ? greenInk : palette.brandCoralText },
           ]}>
           {formatBRL(sumTotal)}
         </Text>
@@ -164,7 +160,7 @@ export function FamilyHistoryView({
         {filtered.length === 0 ? (
           <View style={styles.emptyBox}>
             <Text style={[styles.emptyCopy, { color: palette.textSecondary }]}>
-              Nenhum lançamento encontrado neste filtro.
+              Nenhum lançamento
             </Text>
           </View>
         ) : (
@@ -189,7 +185,7 @@ export function FamilyHistoryView({
 const styles = StyleSheet.create({
   container: { gap: 12 },
   searchBar: {
-    height: 46,
+    height: 48,
     borderRadius: Radii.md,
     borderWidth: 1,
     paddingHorizontal: 14,
@@ -199,8 +195,9 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
     fontFamily: FontFamily.medium,
-    fontSize: 14,
+    fontSize: 16,
     paddingVertical: 0,
   },
   filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
@@ -208,16 +205,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 13,
+    minHeight: 38,
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: Radii.pill,
     borderWidth: 1,
   },
   filterText: { fontFamily: FontFamily.bold, fontSize: 12 },
   summaryRow: {
-    borderRadius: Radii.md,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 4,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -225,6 +221,6 @@ const styles = StyleSheet.create({
   summaryLabel: { fontFamily: FontFamily.semiBold, fontSize: 12 },
   summaryVal: { fontFamily: FontFamily.bold, fontSize: 13, fontVariant: ['tabular-nums'] },
   card: { borderRadius: Radii.lg, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 8 },
-  emptyBox: { paddingVertical: 24, alignItems: 'center' },
-  emptyCopy: { fontFamily: FontFamily.medium, fontSize: 13, textAlign: 'center' },
+  emptyBox: { paddingVertical: 20, alignItems: 'center' },
+  emptyCopy: { fontFamily: FontFamily.medium, fontSize: 13 },
 });

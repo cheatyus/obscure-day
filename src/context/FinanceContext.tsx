@@ -152,6 +152,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(null);
   const handledInviteUrlRef = useRef<string | null>(null);
   const summarySyncMountedRef = useRef(false);
+  const familyUnsubscribeRef = useRef<(() => void) | null>(null);
+  const leavingFamilyRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -225,6 +227,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const activeFamilyId = snapshot.family?.familyId;
   useEffect(() => {
     if (!loaded || !activeFamilyId) {
+      familyUnsubscribeRef.current?.();
+      familyUnsubscribeRef.current = null;
       setFamilyMembers([]);
       setFamilyTransactions([]);
       setFamilyGoals([]);
@@ -235,51 +239,59 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
     let active = true;
     let unsubscribe: (() => void) | null = null;
+    leavingFamilyRef.current = false;
     setFamilySyncStatus('syncing');
     setFamilyError(null);
 
     const startRealtime = async () => {
       try {
         const uid = await ensureSignedInUid();
-        if (!active) return;
+        if (!active || leavingFamilyRef.current) return;
         setCurrentUid(uid);
 
         const currentSnap = snapshotRef.current;
         if (currentSnap.family?.familyId === activeFamilyId) {
           await syncMemberAndTransactions(currentSnap.family, currentSnap);
         }
-        if (!active) return;
+        if (!active || leavingFamilyRef.current) return;
 
         unsubscribe = subscribeToFamily(activeFamilyId, {
           onMembers: (members) => {
-            if (!active) return;
+            if (!active || leavingFamilyRef.current) return;
             setFamilyMembers(members);
             setFamilySyncStatus('live');
             setFamilyError(null);
           },
           onTransactions: (txs) => {
-            if (!active) return;
+            if (!active || leavingFamilyRef.current) return;
             setFamilyTransactions(txs);
             setFamilySyncStatus('live');
           },
           onGoals: (goals) => {
-            if (!active) return;
+            if (!active || leavingFamilyRef.current) return;
             setFamilyGoals(goals);
             setFamilySyncStatus('live');
           },
           onRecurringItems: (items) => {
-            if (!active) return;
+            if (!active || leavingFamilyRef.current) return;
             setFamilyRecurringItems(items);
             setFamilySyncStatus('live');
           },
           onError: (err) => {
-            if (!active) return;
+            if (!active || leavingFamilyRef.current || !snapshotRef.current.family) return;
             setFamilySyncStatus('error');
             setFamilyError(err.message || 'Erro ao sincronizar com a família.');
           },
         });
+
+        if (!active || leavingFamilyRef.current || snapshotRef.current.family?.familyId !== activeFamilyId) {
+          unsubscribe();
+          unsubscribe = null;
+          return;
+        }
+        familyUnsubscribeRef.current = unsubscribe;
       } catch (err) {
-        if (!active) return;
+        if (!active || leavingFamilyRef.current || !snapshotRef.current.family) return;
         setFamilySyncStatus('error');
         setFamilyError(err instanceof Error ? err.message : 'Falha na conexão com o Firebase.');
       }
@@ -289,7 +301,12 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       active = false;
-      if (unsubscribe) unsubscribe();
+      if (unsubscribe) {
+        unsubscribe();
+        if (familyUnsubscribeRef.current === unsubscribe) {
+          familyUnsubscribeRef.current = null;
+        }
+      }
     };
   }, [loaded, activeFamilyId]);
 
@@ -1039,10 +1056,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const clearAllData = useCallback(async () => {
+    leavingFamilyRef.current = true;
+    familyUnsubscribeRef.current?.();
+    familyUnsubscribeRef.current = null;
     const fam = snapshotRef.current.family;
-    if (fam) {
-      await leaveFamilyInCloud(fam.familyId).catch(() => {});
-    }
     const clean = await financeRepository.clearAll();
     snapshotRef.current = clean;
     setSnapshot(clean);
@@ -1052,6 +1069,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setFamilyRecurringItems([]);
     setFamilySyncStatus('idle');
     setFamilyError(null);
+    if (fam) {
+      await leaveFamilyInCloud(fam.familyId).catch(() => {});
+    }
   }, []);
 
   const previewInvite = useCallback(async (rawInput: string) => {
@@ -1064,6 +1084,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const createFamily = useCallback(
     async (familyName: string, memberName: string) => {
+      leavingFamilyRef.current = false;
       const cleanMember = memberName.trim() || snapshotRef.current.preferences.userName || 'Você';
       setFamilySyncStatus('syncing');
       setFamilyError(null);
@@ -1095,6 +1116,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const joinFamily = useCallback(
     async (inviteCode: string, memberName: string) => {
+      leavingFamilyRef.current = false;
       const cleanCode = extractInviteCodeFromInput(inviteCode) ?? inviteCode.trim();
       const cleanMember = memberName.trim() || snapshotRef.current.preferences.userName || 'Você';
       setFamilySyncStatus('syncing');
@@ -1158,10 +1180,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   }, [persist]);
 
   const leaveFamily = useCallback(async () => {
+    leavingFamilyRef.current = true;
+    familyUnsubscribeRef.current?.();
+    familyUnsubscribeRef.current = null;
     const fam = snapshotRef.current.family;
-    if (fam) {
-      await leaveFamilyInCloud(fam.familyId).catch(() => {});
-    }
     // Preserve all personal local transactions, goals, recurringItems, and chatMessages
     persist((prev) => ({
       ...prev,
@@ -1173,6 +1195,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setFamilyRecurringItems([]);
     setFamilySyncStatus('idle');
     setFamilyError(null);
+    if (fam) {
+      await leaveFamilyInCloud(fam.familyId).catch(() => {});
+    }
   }, [persist]);
 
   const getTransactionById = useCallback(

@@ -1,6 +1,7 @@
 import { Plus, Trash2 } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { FAMILY_GREEN_FILL, getFamilyGreenInk } from '@/components/family/familyTheme';
 import { PressableScale } from '@/components/PressableScale';
 import { FontFamily, Radii } from '@/constants/theme';
 import { useFinance } from '@/context/FinanceContext';
@@ -12,7 +13,6 @@ interface FamilyGoalsViewProps {
   totalSaved: number;
   totalTarget: number;
   totalCount: number;
-  activeScopeName: string;
   currentUid: string | null;
   memberColorMap: Map<string, string>;
 }
@@ -22,11 +22,11 @@ export function FamilyGoalsView({
   totalSaved,
   totalTarget,
   totalCount,
-  activeScopeName,
   currentUid,
   memberColorMap,
 }: FamilyGoalsViewProps) {
   const { palette, addGoal, contributeGoal, deleteGoal } = useFinance();
+  const greenInk = getFamilyGreenInk(palette);
   const [title, setTitle] = useState('');
   const [targetText, setTargetText] = useState('');
   const [deadlineText, setDeadlineText] = useState('');
@@ -57,13 +57,13 @@ export function FamilyGoalsView({
           { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
         ]}>
         <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-          METAS & INVESTIMENTOS ({activeScopeName.toUpperCase()})
+          METAS & INVESTIMENTOS
         </Text>
-        <Text style={[styles.heroVal, { color: palette.brandGreenText }]}>
+        <Text style={[styles.heroVal, { color: greenInk }]}>
           {formatBRL(totalSaved)}
         </Text>
         <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-          Guardado de {formatBRL(totalTarget)} ({formatPercent(overallPct)}) •{' '}
+          de {formatBRL(totalTarget)} ({formatPercent(overallPct)}) •{' '}
           {pluralizePt(totalCount, 'meta ativa', 'metas ativas')}
         </Text>
         <View style={[styles.track, { backgroundColor: palette.bgSubtle }]}>
@@ -81,9 +81,7 @@ export function FamilyGoalsView({
           styles.card,
           { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
         ]}>
-        <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-          SUA NOVA META / INVESTIMENTO
-        </Text>
+        <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>NOVA META</Text>
         <TextInput
           value={title}
           onChangeText={setTitle}
@@ -133,7 +131,7 @@ export function FamilyGoalsView({
           <PressableScale
             onPress={handleAdd}
             accessibilityLabel="Criar meta"
-            style={[styles.addBtn, { backgroundColor: palette.brandGreen }]}>
+            style={[styles.addBtn, { backgroundColor: FAMILY_GREEN_FILL }]}>
             <Plus size={20} color="#FFFFFF" />
           </PressableScale>
         </View>
@@ -146,7 +144,7 @@ export function FamilyGoalsView({
             { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
           ]}>
           <Text style={[styles.emptyCopy, { color: palette.textSecondary }]}>
-            Nenhuma meta sincronizada neste escopo ainda. Crie sua primeira acima!
+            Nenhuma meta cadastrada
           </Text>
         </View>
       ) : (
@@ -173,13 +171,14 @@ export function FamilyGoalsView({
                       </Text>
                     </View>
                     <Text style={[styles.goalSub, { color: palette.textSecondary }]}>
-                      Prazo: {g.deadlineLabel} • {formatPercent(pct)}
+                      {g.deadlineLabel} • {formatPercent(pct)}
                     </Text>
                   </View>
                 </View>
                 {isSelf ? (
                   <PressableScale
                     onPress={() => deleteGoal(g.originalGoalId)}
+                    accessibilityLabel={`Excluir ${g.title}`}
                     style={[styles.delBtn, { backgroundColor: palette.brandCoralSoft }]}>
                     <Trash2 size={15} color={palette.brandCoralText} />
                   </PressableScale>
@@ -187,12 +186,7 @@ export function FamilyGoalsView({
               </View>
 
               <View style={[styles.track, { backgroundColor: palette.bgSubtle }]}>
-                <View
-                  style={[
-                    styles.fill,
-                    { width: `${pct}%`, backgroundColor: ownerColor },
-                  ]}
-                />
+                <View style={[styles.fill, { width: `${pct}%`, backgroundColor: ownerColor }]} />
               </View>
 
               <View style={styles.goalBottom}>
@@ -207,21 +201,19 @@ export function FamilyGoalsView({
                     <PressableScale
                       onPress={() => contributeGoal(g.originalGoalId, 100)}
                       style={[styles.boostBtn, { backgroundColor: palette.brandGreenSoft }]}>
-                      <Text style={[styles.boostText, { color: palette.brandGreenText }]}>
+                      <Text style={[styles.boostText, { color: greenInk }]}>
                         + R$ 100
                       </Text>
                     </PressableScale>
                     <PressableScale
                       onPress={() => contributeGoal(g.originalGoalId, 500)}
                       style={[styles.boostBtn, { backgroundColor: palette.brandGreenSoft }]}>
-                      <Text style={[styles.boostText, { color: palette.brandGreenText }]}>
+                      <Text style={[styles.boostText, { color: greenInk }]}>
                         + R$ 500
                       </Text>
                     </PressableScale>
                   </View>
-                ) : (
-                  <Text style={[styles.goalSub, { color: palette.textMuted }]}>Meta do membro</Text>
-                )}
+                ) : null}
               </View>
             </View>
           );
@@ -240,22 +232,27 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8 },
   flex1: { flex: 1, minWidth: 0 },
   input: {
-    height: 44,
+    height: 46,
     borderRadius: Radii.md,
     borderWidth: 1,
     paddingHorizontal: 12,
     fontFamily: FontFamily.medium,
-    fontSize: 14,
+    fontSize: 16,
   },
   addBtn: {
-    width: 44,
-    height: 44,
+    width: 46,
+    height: 46,
     borderRadius: Radii.md,
     alignItems: 'center',
     justifyContent: 'center',
   },
   emptyCopy: { fontFamily: FontFamily.medium, fontSize: 13, textAlign: 'center' },
-  goalTop: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+  goalTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   goalTitle: { fontFamily: FontFamily.bold, fontSize: 16 },
   metaRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
   ownerPill: {
@@ -270,8 +267,8 @@ const styles = StyleSheet.create({
   ownerText: { fontFamily: FontFamily.bold, fontSize: 11 },
   goalSub: { fontFamily: FontFamily.medium, fontSize: 12 },
   delBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: Radii.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -287,6 +284,11 @@ const styles = StyleSheet.create({
   },
   goalAmounts: { fontFamily: FontFamily.bold, fontSize: 14, fontVariant: ['tabular-nums'] },
   boostRow: { flexDirection: 'row', gap: 6 },
-  boostBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: Radii.pill },
+  boostBtn: {
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+    borderRadius: Radii.pill,
+  },
   boostText: { fontFamily: FontFamily.bold, fontSize: 12 },
 });

@@ -1,14 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import {
-  Check,
-  Eraser,
-  ExternalLink,
-  Link2,
-  Pencil,
-  RotateCcw,
-  Send,
-  X,
-} from 'lucide-react-native';
+import { Eraser, Check, ExternalLink, Link2, Pencil, RotateCcw, Send, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   FlatList,
@@ -22,7 +13,7 @@ import {
   View,
 } from 'react-native';
 import Animated, { Easing, FadeInDown, FadeOutDown } from 'react-native-reanimated';
-import { ObscureLogo } from '@/components/PorquimLogo';
+import { FAMILY_GREEN_FILL, getFamilyGreenInk } from '@/components/family/familyTheme';
 import { PressableScale } from '@/components/PressableScale';
 import { TransactionEditModal } from '@/components/TransactionEditModal';
 import { FontFamily, Radii } from '@/constants/theme';
@@ -42,12 +33,11 @@ const TOAST_ENTER = FadeInDown.duration(300).easing(EASE_OUT);
 const TOAST_EXIT = FadeOutDown.duration(240).easing(EASE_OUT);
 
 const FAMILY_QUICK_PROMPTS = [
-  'comprei pizza 85 reais',
-  'recebi freela 450 pix',
+  'comprei pizza 85',
+  'recebi freela 450',
   'qual nosso saldo?',
   'quanto gastamos hoje?',
   'como estão as metas?',
-  'quais os fixos?',
 ];
 
 interface FamilyChatViewProps {
@@ -69,6 +59,7 @@ export function FamilyChatView({
     getTransactionById,
     clearFamilyChatHistory,
   } = useFinance();
+  const greenInk = getFamilyGreenInk(palette);
 
   const [inputText, setInputText] = useState('');
   const [linkFieldOpen, setLinkFieldOpen] = useState(false);
@@ -159,8 +150,8 @@ export function FamilyChatView({
             ]}>
             <View style={styles.receiptHeader}>
               <View style={[styles.statusChip, { backgroundColor: palette.brandGreenSoft }]}>
-                <Check size={12} color={palette.brandGreenText} strokeWidth={2.5} />
-                <Text style={[styles.statusChipText, { color: palette.brandGreenText }]}>
+                <Check size={12} color={greenInk} strokeWidth={2.5} />
+                <Text style={[styles.statusChipText, { color: greenInk }]}>
                   {linkedTx.type === 'income' ? 'Entrada na família' : 'Gasto na família'}
                 </Text>
               </View>
@@ -187,7 +178,7 @@ export function FamilyChatView({
                   {
                     color:
                       linkedTx.type === 'income'
-                        ? palette.brandGreenText
+                        ? greenInk
                         : palette.brandCoralText,
                   },
                 ]}>
@@ -213,8 +204,8 @@ export function FamilyChatView({
                   </Text>
                 </View>
                 <View style={styles.linkRight}>
-                  <Text style={[styles.openText, { color: palette.brandGreenText }]}>Abrir</Text>
-                  <ExternalLink size={13} color={palette.brandGreenText} strokeWidth={2.2} />
+                  <Text style={[styles.openText, { color: greenInk }]}>Abrir</Text>
+                  <ExternalLink size={13} color={greenInk} strokeWidth={2.2} />
                 </View>
               </PressableScale>
             ) : (
@@ -312,49 +303,7 @@ export function FamilyChatView({
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      {/* Mini Chat Header */}
-      <View
-        style={[
-          styles.chatHeader,
-          { backgroundColor: palette.bgSurface, borderBottomColor: palette.borderSubtle },
-        ]}>
-        <View style={styles.headerLeft}>
-          <View
-            style={[
-              styles.pigAvatar,
-              {
-                backgroundColor:
-                  palette.mode === 'dark' ? palette.bgSubtle : palette.brandGreenSoft,
-              },
-            ]}>
-            <ObscureLogo
-              size={18}
-              color={palette.mode === 'dark' ? palette.textPrimary : palette.brandGreenText}
-            />
-          </View>
-          <View>
-            <Text style={[styles.headerTitle, { color: palette.textPrimary }]}>
-              Chat IA • Família
-            </Text>
-            <Text style={[styles.headerSub, { color: palette.textSecondary }]}>
-              Escopo atual: {activeScopeName}
-            </Text>
-          </View>
-        </View>
-
-        <PressableScale
-          onPress={clearFamilyChatHistory}
-          accessibilityLabel="Limpar chat da família"
-          style={[
-            styles.clearBtn,
-            { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
-          ]}>
-          <Eraser size={15} color={palette.textSecondary} />
-          <Text style={[styles.clearLabel, { color: palette.textSecondary }]}>Limpar</Text>
-        </PressableScale>
-      </View>
-
-      {/* Suggestions Strip */}
+      {/* Suggestions Strip + Clear action */}
       <View
         style={[
           styles.suggestionsWrap,
@@ -364,6 +313,16 @@ export function FamilyChatView({
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.suggestionsContent}>
+          <PressableScale
+            onPress={clearFamilyChatHistory}
+            accessibilityLabel="Limpar chat da família"
+            style={[
+              styles.clearBtn,
+              { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+            ]}>
+            <Eraser size={13} color={palette.textSecondary} />
+            <Text style={[styles.clearLabel, { color: palette.textSecondary }]}>Limpar</Text>
+          </PressableScale>
           {FAMILY_QUICK_PROMPTS.map((prompt) => (
             <PressableScale
               key={prompt}
@@ -399,7 +358,10 @@ export function FamilyChatView({
           pointerEvents="none"
           style={[
             styles.toast,
-            { backgroundColor: palette.brandForest, bottom: linkFieldOpen ? 124 : 78 },
+            {
+              backgroundColor: palette.mode === 'dark' ? palette.bgElevated : '#142617',
+              bottom: linkFieldOpen ? 124 : 78,
+            },
           ]}>
           <Check size={14} color="#FFFFFF" strokeWidth={2.5} />
           <Text style={styles.toastText}>{toastMsg}</Text>
@@ -413,7 +375,7 @@ export function FamilyChatView({
             styles.optionalLinkBar,
             { backgroundColor: palette.bgSurface, borderTopColor: palette.borderSubtle },
           ]}>
-          <Link2 size={15} color={palette.brandGreenText} />
+          <Link2 size={15} color={greenInk} />
           <TextInput
             value={optionalLink}
             onChangeText={setOptionalLink}
@@ -469,7 +431,7 @@ export function FamilyChatView({
             ]}>
             <Link2
               size={18}
-              color={linkFieldOpen ? palette.brandGreenText : palette.textSecondary}
+              color={linkFieldOpen ? greenInk : palette.textSecondary}
               strokeWidth={2}
             />
           </PressableScale>
@@ -483,7 +445,7 @@ export function FamilyChatView({
           style={[
             styles.sendBtn,
             {
-              backgroundColor: inputText.trim() ? palette.brandGreen : palette.bgSubtle,
+              backgroundColor: inputText.trim() ? FAMILY_GREEN_FILL : palette.bgSubtle,
             },
           ]}>
           <Send
@@ -505,29 +467,11 @@ export function FamilyChatView({
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  chatHeader: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  pigAvatar: {
-    width: 34,
-    height: 34,
-    borderRadius: Radii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerTitle: { fontFamily: FontFamily.bold, fontSize: 14 },
-  headerSub: { fontFamily: FontFamily.medium, fontSize: 11 },
   clearBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: Radii.pill,
     borderWidth: 1,
@@ -647,7 +591,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderTopWidth: 1,
   },
-  optionalLinkInput: { flex: 1, fontFamily: FontFamily.medium, fontSize: 13, paddingVertical: 4 },
+  optionalLinkInput: { flex: 1, minWidth: 0, fontFamily: FontFamily.medium, fontSize: 16, paddingVertical: 4 },
   composer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -667,7 +611,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  input: { flex: 1, fontFamily: FontFamily.medium, fontSize: 14, paddingVertical: 8 },
+  input: { flex: 1, minWidth: 0, fontFamily: FontFamily.medium, fontSize: 16, paddingVertical: 8 },
   linkToggleBtn: {
     width: 34,
     height: 34,

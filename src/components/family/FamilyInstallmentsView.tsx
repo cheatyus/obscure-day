@@ -10,7 +10,6 @@ import { formatBRL, pluralizePt } from '@/utils/formatters';
 interface FamilyInstallmentsViewProps {
   transactions: FamilyTransaction[];
   selectedMemberUid: string | 'all';
-  activeScopeName: string;
   currentUid: string | null;
   memberColorMap: Map<string, string>;
   onPressTransaction: (tx: FamilyTransaction) => void;
@@ -19,7 +18,6 @@ interface FamilyInstallmentsViewProps {
 export function FamilyInstallmentsView({
   transactions,
   selectedMemberUid,
-  activeScopeName,
   currentUid,
   memberColorMap,
   onPressTransaction,
@@ -38,28 +36,24 @@ export function FamilyInstallmentsView({
           styles.card,
           { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
         ]}>
-        <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-          PARCELA MENSAL TOTAL ({activeScopeName.toUpperCase()})
-        </Text>
+        <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>PARCELA MENSAL</Text>
         <Text style={[styles.heroVal, { color: palette.textPrimary }]}>
           {formatBRL(summary.monthlyCommitment)}
         </Text>
         <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-          {pluralizePt(summary.count, 'compra parcelada ativa', 'compras parceladas ativas')} — dica: no Chat IA diga &ldquo;parcelei celular 1800 em 6x&rdquo;.
+          {summary.count === 0
+            ? 'Nenhum parcelamento ativo'
+            : pluralizePt(summary.count, 'compra parcelada ativa', 'compras parceladas ativas')}
         </Text>
       </View>
 
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
-        ]}>
-        {summary.items.length === 0 ? (
-          <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-            Nenhuma compra parcelada registrada neste escopo ainda.
-          </Text>
-        ) : (
-          summary.items.map((tx, idx) => (
+      {summary.items.length > 0 ? (
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
+          ]}>
+          {summary.items.map((tx, idx) => (
             <TransactionRow
               key={`${tx.ownerUid}_${tx.originalTxId}`}
               transaction={tx}
@@ -70,17 +64,17 @@ export function FamilyInstallmentsView({
                 color: memberColorMap.get(tx.ownerUid) ?? '#38BDF8',
               }}
             />
-          ))
-        )}
-      </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { gap: 12 },
-  card: { borderRadius: Radii.lg, borderWidth: 1, padding: 16, gap: 8 },
+  card: { borderRadius: Radii.lg, borderWidth: 1, padding: 18, gap: 6 },
   sectionLabel: { fontFamily: FontFamily.bold, fontSize: 11, letterSpacing: 0.8 },
   heroVal: { fontFamily: FontFamily.extraBold, fontSize: 28, fontVariant: ['tabular-nums'] },
-  subCopy: { fontFamily: FontFamily.medium, fontSize: 12, lineHeight: 17 },
+  subCopy: { fontFamily: FontFamily.medium, fontSize: 13 },
 });

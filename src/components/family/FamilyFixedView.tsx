@@ -1,18 +1,18 @@
 import { Check, Plus, Trash2 } from 'lucide-react-native';
 import React, { useState } from 'react';
 import { Platform, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { FAMILY_GREEN_FILL, getFamilyGreenInk } from '@/components/family/familyTheme';
 import { PressableScale } from '@/components/PressableScale';
 import { FontFamily, Radii } from '@/constants/theme';
 import { useFinance } from '@/context/FinanceContext';
 import { getCategoryMeta } from '@/data/categories';
 import type { FamilyRecurringItem, TransactionType } from '@/types/finance';
-import { formatBRL, formatSignedBRL, pluralizePt } from '@/utils/formatters';
+import { formatBRL, formatSignedBRL } from '@/utils/formatters';
 
 interface FamilyFixedViewProps {
   items: FamilyRecurringItem[];
   totalExpense: number;
   totalIncome: number;
-  activeScopeName: string;
   currentUid: string | null;
   memberColorMap: Map<string, string>;
 }
@@ -21,7 +21,6 @@ export function FamilyFixedView({
   items,
   totalExpense,
   totalIncome,
-  activeScopeName,
   currentUid,
   memberColorMap,
 }: FamilyFixedViewProps) {
@@ -32,6 +31,7 @@ export function FamilyFixedView({
     deleteRecurringItem,
     applyRecurringNow,
   } = useFinance();
+  const greenInk = getFamilyGreenInk(palette);
   const [title, setTitle] = useState('');
   const [amountText, setAmountText] = useState('');
   const [dayText, setDayText] = useState('5');
@@ -63,26 +63,21 @@ export function FamilyFixedView({
           styles.card,
           { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
         ]}>
-        <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-          COMPROMISSO MENSAL FIXO ({activeScopeName.toUpperCase()})
-        </Text>
+        <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>FIXOS DO MÊS</Text>
         <View style={styles.summaryGrid}>
           <View style={styles.summaryCol}>
-            <Text style={[styles.miniLabel, { color: palette.textSecondary }]}>Gastos fixos</Text>
+            <Text style={[styles.miniLabel, { color: palette.textSecondary }]}>Gastos</Text>
             <Text style={[styles.heroVal, { color: palette.brandCoralText }]}>
               {formatBRL(totalExpense)}
             </Text>
           </View>
           <View style={styles.summaryCol}>
-            <Text style={[styles.miniLabel, { color: palette.textSecondary }]}>Receitas fixas</Text>
-            <Text style={[styles.heroVal, { color: palette.brandGreenText }]}>
+            <Text style={[styles.miniLabel, { color: palette.textSecondary }]}>Receitas</Text>
+            <Text style={[styles.heroVal, { color: greenInk }]}>
               {formatBRL(totalIncome)}
             </Text>
           </View>
         </View>
-        <Text style={[styles.subCopy, { color: palette.textSecondary }]}>
-          {pluralizePt(items.length, 'item fixo cadastrado', 'itens fixos cadastrados')}. Os seus itens podem ser editados ou lançados hoje aqui mesmo e já aparecem para a família.
-        </Text>
       </View>
 
       <View
@@ -91,7 +86,7 @@ export function FamilyFixedView({
           { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
         ]}>
         <Text style={[styles.sectionLabel, { color: palette.textSecondary }]}>
-          ADICIONAR SEU ITEM FIXO
+          NOVO ITEM FIXO
         </Text>
         <View style={styles.typeRow}>
           {(['expense', 'income'] as const).map((t) => {
@@ -105,7 +100,7 @@ export function FamilyFixedView({
                   {
                     backgroundColor: active
                       ? t === 'income'
-                        ? palette.brandGreen
+                        ? FAMILY_GREEN_FILL
                         : palette.brandCoral
                       : palette.bgSubtle,
                   },
@@ -161,7 +156,7 @@ export function FamilyFixedView({
             style={[
               styles.input,
               {
-                width: 80,
+                width: 76,
                 color: palette.textPrimary,
                 backgroundColor: palette.bgCanvas,
                 borderColor: palette.borderSubtle,
@@ -171,7 +166,7 @@ export function FamilyFixedView({
           <PressableScale
             onPress={handleAdd}
             accessibilityLabel="Adicionar item fixo"
-            style={[styles.addBtn, { backgroundColor: palette.brandGreen }]}>
+            style={[styles.addBtn, { backgroundColor: FAMILY_GREEN_FILL }]}>
             <Plus size={20} color="#FFFFFF" />
           </PressableScale>
         </View>
@@ -184,7 +179,7 @@ export function FamilyFixedView({
             { backgroundColor: palette.bgSurface, borderColor: palette.borderSubtle },
           ]}>
           <Text style={[styles.subCopy, { color: palette.textSecondary, textAlign: 'center' }]}>
-            Nenhum gasto ou receita fixa sincronizada neste escopo ainda.
+            Nenhum item fixo
           </Text>
         </View>
       ) : (
@@ -202,11 +197,9 @@ export function FamilyFixedView({
               ]}>
               <View style={styles.itemTop}>
                 <View style={styles.flex1}>
-                  <View style={styles.titleRow}>
-                    <Text style={[styles.itemTitle, { color: palette.textPrimary }]}>
-                      {item.title}
-                    </Text>
-                  </View>
+                  <Text style={[styles.itemTitle, { color: palette.textPrimary }]}>
+                    {item.title}
+                  </Text>
                   <View style={styles.metaLine}>
                     <View style={[styles.ownerPill, { backgroundColor: palette.bgSubtle }]}>
                       <View style={[styles.ownerDot, { backgroundColor: ownerColor }]} />
@@ -225,7 +218,7 @@ export function FamilyFixedView({
                     {
                       color:
                         item.type === 'income'
-                          ? palette.brandGreenText
+                          ? greenInk
                           : palette.brandCoralText,
                     },
                   ]}>
@@ -252,14 +245,15 @@ export function FamilyFixedView({
                         }}
                         style={[styles.launchBtn, { backgroundColor: palette.brandGreenSoft }]}>
                         {justLaunched ? (
-                          <Check size={13} color={palette.brandGreenText} />
+                          <Check size={13} color={greenInk} />
                         ) : null}
-                        <Text style={[styles.launchText, { color: palette.brandGreenText }]}>
+                        <Text style={[styles.launchText, { color: greenInk }]}>
                           {justLaunched ? 'Lançado!' : 'Lançar hoje'}
                         </Text>
                       </PressableScale>
                       <PressableScale
                         onPress={() => deleteRecurringItem(item.originalRecurringId)}
+                        accessibilityLabel={`Excluir ${item.title}`}
                         style={[styles.delBtn, { backgroundColor: palette.brandCoralSoft }]}>
                         <Trash2 size={15} color={palette.brandCoralText} />
                       </PressableScale>
@@ -281,7 +275,7 @@ export function FamilyFixedView({
                           styles.statusText,
                           {
                             color: item.active
-                              ? palette.brandGreenText
+                              ? greenInk
                               : palette.textSecondary,
                           },
                         ]}>
@@ -289,7 +283,7 @@ export function FamilyFixedView({
                       </Text>
                     </View>
                     <Text style={[styles.subCopy, { color: palette.textMuted }]}>
-                      {item.paymentMethod} • Somente leitura
+                      {item.paymentMethod}
                     </Text>
                   </View>
                 )}
@@ -310,11 +304,12 @@ const styles = StyleSheet.create({
   summaryCol: { flex: 1, gap: 2 },
   miniLabel: { fontFamily: FontFamily.semiBold, fontSize: 12 },
   heroVal: { fontFamily: FontFamily.extraBold, fontSize: 22, fontVariant: ['tabular-nums'] },
-  subCopy: { fontFamily: FontFamily.medium, fontSize: 12, lineHeight: 17 },
+  subCopy: { fontFamily: FontFamily.medium, fontSize: 12 },
   typeRow: { flexDirection: 'row', gap: 8 },
   typeBtn: {
     flex: 1,
-    paddingVertical: 10,
+    minHeight: 42,
+    justifyContent: 'center',
     borderRadius: Radii.md,
     alignItems: 'center',
   },
@@ -322,16 +317,16 @@ const styles = StyleSheet.create({
   row2: { flexDirection: 'row', gap: 8 },
   flex1: { flex: 1, minWidth: 0 },
   input: {
-    height: 44,
+    height: 46,
     borderRadius: Radii.md,
     borderWidth: 1,
     paddingHorizontal: 12,
     fontFamily: FontFamily.medium,
-    fontSize: 14,
+    fontSize: 16,
   },
   addBtn: {
-    width: 44,
-    height: 44,
+    width: 46,
+    height: 46,
     borderRadius: Radii.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -342,7 +337,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 8,
   },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   itemTitle: { fontFamily: FontFamily.bold, fontSize: 15 },
   metaLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 4 },
   ownerPill: {
@@ -356,20 +350,25 @@ const styles = StyleSheet.create({
   ownerDot: { width: 7, height: 7, borderRadius: Radii.pill },
   ownerText: { fontFamily: FontFamily.bold, fontSize: 11 },
   itemAmt: { fontFamily: FontFamily.bold, fontSize: 15, fontVariant: ['tabular-nums'] },
-  itemFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 },
+  itemFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 4,
+  },
   footerBtns: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   launchBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    minHeight: 38,
+    paddingHorizontal: 14,
     borderRadius: Radii.pill,
   },
   launchText: { fontFamily: FontFamily.bold, fontSize: 12 },
   delBtn: {
-    width: 36,
-    height: 36,
+    width: 40,
+    height: 40,
     borderRadius: Radii.md,
     alignItems: 'center',
     justifyContent: 'center',
