@@ -105,6 +105,56 @@ export interface UserPreferences {
   seeded: boolean;
 }
 
+export interface FamilyLocalMembership {
+  familyId: string;
+  familyName: string;
+  inviteCode: string;
+  role: 'owner' | 'member';
+  joinedAt: string;
+}
+
+export interface FamilySummary {
+  id: string;
+  name: string;
+  createdByUid: string;
+  inviteCode: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FamilyInvitePreview {
+  code: string;
+  familyId: string;
+  familyName: string;
+  inviterName: string;
+  createdByUid: string;
+  createdAt: string;
+  active: boolean;
+}
+
+export interface FamilyMember {
+  uid: string;
+  name: string;
+  role: 'owner' | 'member';
+  inviteCodeUsed: string;
+  joinedAt: string;
+  syncedAt: string;
+  monthlyLimit: number;
+  accentColor: string;
+  goalsCount: number;
+  goalsTotalSaved: number;
+  goalsTotalTarget: number;
+  recurringExpenseTotal: number;
+  recurringIncomeTotal: number;
+}
+
+export interface FamilyTransaction extends Transaction {
+  originalTxId: string;
+  ownerUid: string;
+  ownerName: string;
+  updatedAt: string;
+}
+
 export interface AppStoreSnapshot {
   transactions: Transaction[];
   chatMessages: ChatMessage[];
@@ -112,4 +162,5 @@ export interface AppStoreSnapshot {
   goals: GoalItem[];
   paymentMethods: PaymentMethodItem[];
   preferences: UserPreferences;
+  family?: FamilyLocalMembership;
 }

@@ -1,0 +1,612 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import type {
+  AppStoreSnapshot,
+  FamilyInvitePreview,
+  FamilyLocalMembership,
+  FamilyMember,
+  FamilyTransaction,
+  InstallmentInfo,
+  Transaction,
+} from '@/types/finance';
+import { sanitizeExternalUrl, toLocalDateISO } from '@/utils/formatters';
+import { generateInviteCode, isValidInviteCode } from '@/services/familyInviteLink';
+import { ensureSignedInUid, getFirestoreDb } from '@/services/firebaseClient';
+
+const MEMBER_COLORS = ['#2CA622', '#38BDF8', '#A855F7', '#F59E0B', '#EC4899', '#14B8A6'];
+const MAX_BATCH_WRITES = 400;
+
+function pickMemberColor(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return MEMBER_COLORS[hash % MEMBER_COLORS.length];
+}
+
+function clampStr(val: string | undefined, fallback: string, maxLen: number): string {
+  const clean = (val ?? '').trim();
+  const base = clean || fallback;
+  return base.slice(0, maxLen);
+}
+
+function clampIso(val?: string): string {
+  const iso = (val ?? '').trim() || new Date().toISOString();
+  return iso.slice(0, 40);
+}
+
+function clampDateISO(val?: string): string {
+  if (val && /^\d{4}-\d{2}-\d{2}$/.test(val)) return val;
+  return toLocalDateISO();
+}
+
+function clampNum(val: number | undefined, minVal: number, maxVal: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return minVal;
+  return Math.min(maxVal, Math.max(minVal, val));
+}
+
+function buildMemberStats(
+  uid: string,
+  role: 'owner' | 'member',
+  inviteCodeUsed: string,
+  joinedAt: string,
+  accentColor: string,
+  snapshot: AppStoreSnapshot,
+): FamilyMember {
+  const goalsCount = Math.min(500, snapshot.goals.length);
+  const goalsTotalSaved = clampNum(
+    snapshot.goals.reduce((s, g) => s + Math.max(0, g.currentAmount || 0), 0),
+    0,
+    1000000000,
+  );
+  const goalsTotalTarget = clampNum(
+    snapshot.goals.reduce((s, g) => s + Math.max(0, g.targetAmount || 0), 0),
+    0,
+    1000000000,
+  );
+  const recurringExpenseTotal = clampNum(
+    snapshot.recurringItems
+      .filter((r) => r.active && r.type === 'expense')
+      .reduce((s, r) => s + Math.max(0, r.amount || 0), 0),
+    0,
+    1000000000,
+  );
+  const recurringIncomeTotal = clampNum(
+    snapshot.recurringItems
+      .filter((r) => r.active && r.type === 'income')
+      .reduce((s, r) => s + Math.max(0, r.amount || 0), 0),
+    0,
+    1000000000,
+  );
+
+  return {
+    uid,
+    name: clampStr(snapshot.preferences.userName, 'Você', 40),
+    role,
+    inviteCodeUsed,
+    joinedAt: clampIso(joinedAt),
+    syncedAt: clampIso(new Date().toISOString()),
+    monthlyLimit: clampNum(snapshot.preferences.monthlyLimit, 0, 1000000000),
+    accentColor: clampStr(accentColor, '#2CA622', 20),
+    goalsCount,
+    goalsTotalSaved,
+    goalsTotalTarget,
+    recurringExpenseTotal,
+    recurringIncomeTotal,
+  };
+}
+
+interface FirestoreTransactionDoc {
+  id: string;
+  originalTxId: string;
+  ownerUid: string;
+  ownerName: string;
+  type: 'income' | 'expense';
+  title: string;
+  merchant: string | null;
+  amount: number;
+  categoryId: string;
+  dateISO: string;
+  createdAt: string;
+  updatedAt: string;
+  paymentMethod: string;
+  installments: InstallmentInfo | null;
+  productUrl: string | null;
+  notes: string | null;
+  source: 'chat' | 'manual' | 'recurring';
+}
+
+export function buildFamilyTxDocId(ownerUid: string, originalTxId: string): string {
+  const safeOriginal = originalTxId.replace(/\//g, '_').slice(0, 120) || 'tx';
+  return `${ownerUid}__${safeOriginal}`.slice(0, 160);
+}
+
+function toFirestoreTransaction(
+  ownerUid: string,
+  ownerName: string,
+  tx: Transaction,
+): FirestoreTransactionDoc | null {
+  if (!Number.isFinite(tx.amount) || tx.amount <= 0) return null;
+  const originalTxId = tx.id.replace(/\//g, '_').slice(0, 120);
+  if (!originalTxId) return null;
+
+  const docId = buildFamilyTxDocId(ownerUid, originalTxId);
+  const safeUrl = sanitizeExternalUrl(tx.productUrl);
+  const inst =
+    tx.installments &&
+    tx.installments.current > 0 &&
+    tx.installments.total > 0 &&
+    tx.installments.perInstallment > 0
+      ? {
+          current: clampNum(tx.installments.current, 1, 1000000000),
+          total: clampNum(tx.installments.total, 1, 1000000000),
+          perInstallment: clampNum(tx.installments.perInstallment, 0.01, 1000000000),
+        }
+      : null;
+
+  return {
+    id: docId,
+    originalTxId,
+    ownerUid,
+    ownerName: clampStr(ownerName, 'Membro', 40),
+    type: tx.type === 'income' ? 'income' : 'expense',
+    title: clampStr(tx.title, 'Lançamento', 140),
+    merchant: tx.merchant ? clampStr(tx.merchant, '', 80) : null,
+    amount: clampNum(tx.amount, 0.01, 1000000000),
+    categoryId: clampStr(tx.categoryId, 'outros', 40),
+    dateISO: clampDateISO(tx.dateISO),
+    createdAt: clampIso(tx.createdAt),
+    updatedAt: clampIso(new Date().toISOString()),
+    paymentMethod: clampStr(tx.paymentMethod, 'Pix', 40),
+    installments: inst,
+    productUrl: safeUrl ? safeUrl.slice(0, 500) : null,
+    notes: tx.notes ? clampStr(tx.notes, '', 500) : null,
+    source: tx.source === 'chat' || tx.source === 'recurring' ? tx.source : 'manual',
+  };
+}
+
+function fromFirestoreTransaction(raw: FirestoreTransactionDoc): FamilyTransaction {
+  return {
+    id: raw.originalTxId || raw.id,
+    originalTxId: raw.originalTxId || raw.id,
+    ownerUid: raw.ownerUid,
+    ownerName: raw.ownerName || 'Membro',
+    type: raw.type === 'income' ? 'income' : 'expense',
+    title: raw.title,
+    merchant: raw.merchant ?? undefined,
+    amount: raw.amount,
+    categoryId: (raw.categoryId || 'outros') as Transaction['categoryId'],
+    dateISO: raw.dateISO,
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt || raw.createdAt,
+    paymentMethod: raw.paymentMethod || 'Pix',
+    installments: raw.installments ?? undefined,
+    productUrl: sanitizeExternalUrl(raw.productUrl ?? undefined),
+    notes: raw.notes ?? undefined,
+    source: raw.source || 'manual',
+  };
+}
+
+async function uploadTransactionsInBatches(
+  familyId: string,
+  ownerUid: string,
+  ownerName: string,
+  transactions: Transaction[],
+): Promise<void> {
+  const db = getFirestoreDb();
+  const docs = transactions
+    .map((tx) => toFirestoreTransaction(ownerUid, ownerName, tx))
+    .filter((d): d is FirestoreTransactionDoc => d !== null);
+
+  for (let i = 0; i < docs.length; i += MAX_BATCH_WRITES) {
+    const chunk = docs.slice(i, i + MAX_BATCH_WRITES);
+    const batch = writeBatch(db);
+    for (const payload of chunk) {
+      batch.set(doc(db, 'families', familyId, 'transactions', payload.id), payload);
+    }
+    await batch.commit();
+  }
+}
+
+export async function createFamilyInCloud(params: {
+  familyName: string;
+  memberName: string;
+  snapshot: AppStoreSnapshot;
+}): Promise<{ membership: FamilyLocalMembership; uid: string }> {
+  const uid = await ensureSignedInUid();
+  const db = getFirestoreDb();
+  const now = new Date().toISOString();
+  const familyId = `fam_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const inviteCode = generateInviteCode(16);
+  const cleanFamilyName = clampStr(params.familyName, 'Nossa Família', 60);
+  const cleanMemberName = clampStr(params.memberName, 'Você', 40);
+
+  const syncedSnapshot: AppStoreSnapshot = {
+    ...params.snapshot,
+    preferences: { ...params.snapshot.preferences, userName: cleanMemberName },
+  };
+
+  // Batch 1 satisfies firestore.rules getAfter/existsAfter checks on family + invite + owner member
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'families', familyId), {
+    id: familyId,
+    name: cleanFamilyName,
+    createdByUid: uid,
+    inviteCode,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.set(doc(db, 'invites', inviteCode), {
+    code: inviteCode,
+    familyId,
+    familyName: cleanFamilyName,
+    inviterName: cleanMemberName,
+    createdByUid: uid,
+    createdAt: now,
+    active: true,
+  });
+  batch.set(
+    doc(db, 'families', familyId, 'members', uid),
+    buildMemberStats(uid, 'owner', inviteCode, now, '#2CA622', syncedSnapshot),
+  );
+  await batch.commit();
+
+  // Batch 2 pushes existing personal transactions after membership exists
+  if (params.snapshot.transactions.length > 0) {
+    await uploadTransactionsInBatches(
+      familyId,
+      uid,
+      cleanMemberName,
+      params.snapshot.transactions,
+    );
+  }
+
+  return {
+    uid,
+    membership: {
+      familyId,
+      familyName: cleanFamilyName,
+      inviteCode,
+      role: 'owner',
+      joinedAt: now,
+    },
+  };
+}
+
+export async function fetchInvitePreview(inviteCode: string): Promise<FamilyInvitePreview | null> {
+  if (!isValidInviteCode(inviteCode)) return null;
+  await ensureSignedInUid();
+  const db = getFirestoreDb();
+  const snap = await getDoc(doc(db, 'invites', inviteCode.trim()));
+  if (!snap.exists()) return null;
+  const data = snap.data() as FamilyInvitePreview;
+  if (!data.active) return null;
+  return data;
+}
+
+export async function joinFamilyByInvite(params: {
+  inviteCode: string;
+  memberName: string;
+  snapshot: AppStoreSnapshot;
+}): Promise<{ membership: FamilyLocalMembership; uid: string }> {
+  const cleanCode = params.inviteCode.trim();
+  if (!isValidInviteCode(cleanCode)) {
+    throw new Error('Código de convite inválido.');
+  }
+
+  const uid = await ensureSignedInUid();
+  const db = getFirestoreDb();
+  const inviteSnap = await getDoc(doc(db, 'invites', cleanCode));
+  if (!inviteSnap.exists()) {
+    throw new Error('Convite não encontrado ou expirado.');
+  }
+  const invite = inviteSnap.data() as FamilyInvitePreview;
+  if (!invite.active) {
+    throw new Error('Este link de convite foi desativado.');
+  }
+
+  const now = new Date().toISOString();
+  const cleanMemberName = clampStr(params.memberName, 'Membro', 40);
+  const syncedSnapshot: AppStoreSnapshot = {
+    ...params.snapshot,
+    preferences: { ...params.snapshot.preferences, userName: cleanMemberName },
+  };
+
+  const memberRef = doc(db, 'families', invite.familyId, 'members', uid);
+  const existingMember = await getDoc(memberRef);
+
+  if (existingMember.exists()) {
+    const prev = existingMember.data() as FamilyMember;
+    const stats = buildMemberStats(
+      uid,
+      prev.role,
+      prev.inviteCodeUsed,
+      prev.joinedAt,
+      prev.accentColor || pickMemberColor(uid),
+      syncedSnapshot,
+    );
+    await updateDoc(memberRef, {
+      name: stats.name,
+      syncedAt: stats.syncedAt,
+      monthlyLimit: stats.monthlyLimit,
+      accentColor: stats.accentColor,
+      goalsCount: stats.goalsCount,
+      goalsTotalSaved: stats.goalsTotalSaved,
+      goalsTotalTarget: stats.goalsTotalTarget,
+      recurringExpenseTotal: stats.recurringExpenseTotal,
+      recurringIncomeTotal: stats.recurringIncomeTotal,
+    });
+    if (params.snapshot.transactions.length > 0) {
+      await uploadTransactionsInBatches(
+        invite.familyId,
+        uid,
+        cleanMemberName,
+        params.snapshot.transactions,
+      );
+    }
+    return {
+      uid,
+      membership: {
+        familyId: invite.familyId,
+        familyName: invite.familyName,
+        inviteCode: cleanCode,
+        role: prev.role,
+        joinedAt: prev.joinedAt,
+      },
+    };
+  }
+
+  await setDoc(
+    memberRef,
+    buildMemberStats(
+      uid,
+      'member',
+      cleanCode,
+      now,
+      pickMemberColor(uid),
+      syncedSnapshot,
+    ),
+  );
+
+  if (params.snapshot.transactions.length > 0) {
+    await uploadTransactionsInBatches(
+      invite.familyId,
+      uid,
+      cleanMemberName,
+      params.snapshot.transactions,
+    );
+  }
+
+  return {
+    uid,
+    membership: {
+      familyId: invite.familyId,
+      familyName: invite.familyName,
+      inviteCode: cleanCode,
+      role: 'member',
+      joinedAt: now,
+    },
+  };
+}
+
+export async function syncMemberAndTransactions(
+  membership: FamilyLocalMembership,
+  snapshot: AppStoreSnapshot,
+): Promise<void> {
+  const uid = await ensureSignedInUid();
+  const db = getFirestoreDb();
+  const memberRef = doc(db, 'families', membership.familyId, 'members', uid);
+  const existingSnap = await getDoc(memberRef);
+
+  if (!existingSnap.exists()) {
+    const color = membership.role === 'owner' ? '#2CA622' : pickMemberColor(uid);
+    await setDoc(
+      memberRef,
+      buildMemberStats(
+        uid,
+        membership.role,
+        membership.inviteCode,
+        membership.joinedAt,
+        color,
+        snapshot,
+      ),
+    );
+  } else {
+    const prev = existingSnap.data() as FamilyMember;
+    const stats = buildMemberStats(
+      uid,
+      prev.role,
+      prev.inviteCodeUsed,
+      prev.joinedAt,
+      prev.accentColor,
+      snapshot,
+    );
+    await updateDoc(memberRef, {
+      name: stats.name,
+      syncedAt: stats.syncedAt,
+      monthlyLimit: stats.monthlyLimit,
+      accentColor: stats.accentColor,
+      goalsCount: stats.goalsCount,
+      goalsTotalSaved: stats.goalsTotalSaved,
+      goalsTotalTarget: stats.goalsTotalTarget,
+      recurringExpenseTotal: stats.recurringExpenseTotal,
+      recurringIncomeTotal: stats.recurringIncomeTotal,
+    });
+  }
+
+  // Upsert all current local transactions and prune docs owned by this UID that were deleted locally
+  const localDocIds = new Set(
+    snapshot.transactions.map((tx) => buildFamilyTxDocId(uid, tx.id)),
+  );
+
+  const txCol = collection(db, 'families', membership.familyId, 'transactions');
+  const existingOwnedSnap = await getDocs(query(txCol, where('ownerUid', '==', uid)));
+  const staleRefs = existingOwnedSnap.docs.filter((d) => !localDocIds.has(d.id)).map((d) => d.ref);
+
+  for (let i = 0; i < staleRefs.length; i += MAX_BATCH_WRITES) {
+    const batch = writeBatch(db);
+    for (const ref of staleRefs.slice(i, i + MAX_BATCH_WRITES)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+
+  if (snapshot.transactions.length > 0) {
+    await uploadTransactionsInBatches(
+      membership.familyId,
+      uid,
+      clampStr(snapshot.preferences.userName, 'Você', 40),
+      snapshot.transactions,
+    );
+  }
+}
+
+export async function syncMemberSummaryOnly(
+  membership: FamilyLocalMembership,
+  snapshot: AppStoreSnapshot,
+): Promise<void> {
+  const uid = await ensureSignedInUid();
+  const db = getFirestoreDb();
+  const memberRef = doc(db, 'families', membership.familyId, 'members', uid);
+  const existing = await getDoc(memberRef);
+  if (!existing.exists()) return;
+
+  const prev = existing.data() as FamilyMember;
+  const stats = buildMemberStats(
+    uid,
+    prev.role,
+    prev.inviteCodeUsed,
+    prev.joinedAt,
+    prev.accentColor,
+    snapshot,
+  );
+  await updateDoc(memberRef, {
+    name: stats.name,
+    syncedAt: stats.syncedAt,
+    monthlyLimit: stats.monthlyLimit,
+    goalsCount: stats.goalsCount,
+    goalsTotalSaved: stats.goalsTotalSaved,
+    goalsTotalTarget: stats.goalsTotalTarget,
+    recurringExpenseTotal: stats.recurringExpenseTotal,
+    recurringIncomeTotal: stats.recurringIncomeTotal,
+  });
+}
+
+export async function upsertSyncedTransaction(
+  familyId: string,
+  ownerName: string,
+  tx: Transaction,
+): Promise<void> {
+  const uid = await ensureSignedInUid();
+  const payload = toFirestoreTransaction(uid, ownerName, tx);
+  if (!payload) return;
+  const db = getFirestoreDb();
+  await setDoc(doc(db, 'families', familyId, 'transactions', payload.id), payload);
+}
+
+export async function deleteSyncedTransactionByLocalId(
+  familyId: string,
+  localTxId: string,
+): Promise<void> {
+  const uid = await ensureSignedInUid();
+  const db = getFirestoreDb();
+  const docId = buildFamilyTxDocId(uid, localTxId);
+  await deleteDoc(doc(db, 'families', familyId, 'transactions', docId));
+}
+
+export async function regenerateFamilyInviteInCloud(
+  membership: FamilyLocalMembership,
+  inviterName: string,
+): Promise<string> {
+  const uid = await ensureSignedInUid();
+  const db = getFirestoreDb();
+  const newCode = generateInviteCode(16);
+  const now = new Date().toISOString();
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'invites', newCode), {
+    code: newCode,
+    familyId: membership.familyId,
+    familyName: clampStr(membership.familyName, 'Nossa Família', 60),
+    inviterName: clampStr(inviterName, 'Você', 40),
+    createdByUid: uid,
+    createdAt: now,
+    active: true,
+  });
+  batch.update(doc(db, 'families', membership.familyId), {
+    inviteCode: newCode,
+    updatedAt: now,
+  });
+  if (isValidInviteCode(membership.inviteCode)) {
+    batch.update(doc(db, 'invites', membership.inviteCode), {
+      active: false,
+    });
+  }
+  await batch.commit();
+  return newCode;
+}
+
+export async function leaveFamilyInCloud(familyId: string): Promise<void> {
+  const uid = await ensureSignedInUid();
+  const db = getFirestoreDb();
+
+  // Delete own synced transactions while still an active member
+  const txCol = collection(db, 'families', familyId, 'transactions');
+  const ownedSnap = await getDocs(query(txCol, where('ownerUid', '==', uid)));
+  for (let i = 0; i < ownedSnap.docs.length; i += MAX_BATCH_WRITES) {
+    const batch = writeBatch(db);
+    for (const d of ownedSnap.docs.slice(i, i + MAX_BATCH_WRITES)) {
+      batch.delete(d.ref);
+    }
+    await batch.commit();
+  }
+
+  await deleteDoc(doc(db, 'families', familyId, 'members', uid));
+}
+
+export function subscribeToFamily(
+  familyId: string,
+  callbacks: {
+    onMembers: (members: FamilyMember[]) => void;
+    onTransactions: (transactions: FamilyTransaction[]) => void;
+    onError: (err: Error) => void;
+  },
+): () => void {
+  const db = getFirestoreDb();
+
+  const unsubMembers = onSnapshot(
+    collection(db, 'families', familyId, 'members'),
+    (snap) => {
+      const list = snap.docs.map((d) => d.data() as FamilyMember);
+      callbacks.onMembers(list);
+    },
+    (err) => callbacks.onError(err),
+  );
+
+  const unsubTxs = onSnapshot(
+    collection(db, 'families', familyId, 'transactions'),
+    (snap) => {
+      const list = snap.docs.map((d) =>
+        fromFirestoreTransaction(d.data() as FirestoreTransactionDoc),
+      );
+      callbacks.onTransactions(list);
+    },
+    (err) => callbacks.onError(err),
+  );
+
+  return () => {
+    unsubMembers();
+    unsubTxs();
+  };
+}

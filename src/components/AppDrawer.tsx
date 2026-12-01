@@ -12,6 +12,7 @@ import {
   Tag,
   Target,
   User,
+  Users,
   Wallet,
 } from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
@@ -45,7 +46,7 @@ import { FontFamily, Radii } from '@/constants/theme';
 import { useFinance } from '@/context/FinanceContext';
 
 const DRAWER_WIDTH = 296;
-const TAB_ROUTES = new Set(['/', '/index', '/chat', '/history', '/analytics']);
+const TAB_ROUTES = new Set(['/', '/index', '/chat', '/history', '/analytics', '/familia']);
 
 function project(velocity: number, decelerationRate = 0.998) {
   'worklet';
@@ -62,6 +63,7 @@ interface NavItem {
 const MENU_ITEMS: NavItem[] = [
   { label: 'Visão Geral', route: '/', Icon: LayoutGrid },
   { label: 'Chat Obscure Day', route: '/chat', badge: 'No App', Icon: MessageCircle },
+  { label: 'Família', route: '/familia', badge: 'Juntos', Icon: Users },
   { label: 'Análises', route: '/analytics', Icon: BarChart2 },
   { label: 'Histórico', route: '/history', Icon: ReceiptText },
   { label: 'Fixos', route: '/fixos', Icon: Repeat },

@@ -16,9 +16,15 @@ interface TransactionRowProps {
   transaction: Transaction;
   onPress?: () => void;
   showDivider?: boolean;
+  ownerBadge?: { name: string; color: string };
 }
 
-export function TransactionRow({ transaction, onPress, showDivider = true }: TransactionRowProps) {
+export function TransactionRow({
+  transaction,
+  onPress,
+  showDivider = true,
+  ownerBadge,
+}: TransactionRowProps) {
   const { palette } = useFinance();
   const cat = getCategoryMeta(transaction.categoryId);
   const safeUrl = sanitizeExternalUrl(transaction.productUrl);
@@ -56,6 +62,14 @@ export function TransactionRow({ transaction, onPress, showDivider = true }: Tra
                 ? ` • ${transaction.installments.current}/${transaction.installments.total}x`
                 : ''}
             </Text>
+            {ownerBadge ? (
+              <View style={[styles.ownerPill, { backgroundColor: palette.bgSubtle }]}>
+                <View style={[styles.ownerDot, { backgroundColor: ownerBadge.color }]} />
+                <Text style={[styles.ownerLabel, { color: palette.textPrimary }]} numberOfLines={1}>
+                  {ownerBadge.name}
+                </Text>
+              </View>
+            ) : null}
           </View>
           {safeUrl ? (
             <Pressable
@@ -159,5 +173,23 @@ const styles = StyleSheet.create({
   method: {
     fontFamily: FontFamily.medium,
     fontSize: 11,
+  },
+  ownerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: Radii.pill,
+    maxWidth: 110,
+  },
+  ownerDot: {
+    width: 6,
+    height: 6,
+    borderRadius: Radii.pill,
+  },
+  ownerLabel: {
+    fontFamily: FontFamily.bold,
+    fontSize: 10,
   },
 });

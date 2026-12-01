@@ -80,6 +80,7 @@ class AsyncStorageFinanceRepository implements FinanceRepository {
           ...fallback.preferences,
           ...(parsed.preferences ?? {}),
         },
+        family: parsed.family ?? undefined,
       };
     } catch {
       return createEmptySnapshot();

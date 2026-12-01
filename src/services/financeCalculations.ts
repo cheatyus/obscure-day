@@ -9,7 +9,7 @@ export interface CategoryBreakdownItem {
   percentage: number;
 }
 
-export interface DashboardMetrics {
+export interface DashboardMetrics<T extends Transaction = Transaction> {
   incomeTotal: number;
   expenseTotal: number;
   balance: number;
@@ -17,9 +17,9 @@ export interface DashboardMetrics {
   expenseTrendPct: number;
   limitUsedPct: number;
   limitAvailable: number;
-  filteredIncome: Transaction[];
-  filteredExpense: Transaction[];
-  filteredAll: Transaction[];
+  filteredIncome: T[];
+  filteredExpense: T[];
+  filteredAll: T[];
   categoryBreakdown: CategoryBreakdownItem[];
 }
 
@@ -32,11 +32,11 @@ function shiftMonth(date: Date, deltaMonths: number): string {
   return `${copy.getFullYear()}-${String(copy.getMonth() + 1).padStart(2, '0')}`;
 }
 
-export function filterTransactionsByPeriod(
-  transactions: Transaction[],
+export function filterTransactionsByPeriod<T extends Transaction>(
+  transactions: T[],
   period: PeriodFilter,
   now: Date = new Date(),
-): Transaction[] {
+): T[] {
   const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const lastMonth = shiftMonth(now, -1);
   const twoMonthsAgo = shiftMonth(now, -2);
@@ -59,12 +59,12 @@ function computeTrendPct(current: number, previous: number): number {
   return Math.round(((current - previous) / previous) * 100);
 }
 
-export function computeDashboardMetrics(
-  transactions: Transaction[],
+export function computeDashboardMetrics<T extends Transaction>(
+  transactions: T[],
   period: PeriodFilter,
   monthlyLimit: number,
   now: Date = new Date(),
-): DashboardMetrics {
+): DashboardMetrics<T> {
   const sorted = [...transactions].sort((a, b) => {
     if (a.dateISO !== b.dateISO) return a.dateISO < b.dateISO ? 1 : -1;
     return a.createdAt < b.createdAt ? 1 : -1;

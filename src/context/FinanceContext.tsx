@@ -1,8 +1,23 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { useColorScheme } from 'react-native';
+import { router } from 'expo-router';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Linking, Platform, useColorScheme } from 'react-native';
 import { Palettes, type ThemePalette } from '@/constants/theme';
 import { getCategoryMeta } from '@/data/categories';
 import { parseChatInput } from '@/services/chatParser';
+import { extractInviteCodeFromInput } from '@/services/familyInviteLink';
+import {
+  createFamilyInCloud,
+  deleteSyncedTransactionByLocalId,
+  fetchInvitePreview,
+  joinFamilyByInvite,
+  leaveFamilyInCloud,
+  regenerateFamilyInviteInCloud,
+  subscribeToFamily,
+  syncMemberAndTransactions,
+  syncMemberSummaryOnly,
+  upsertSyncedTransaction,
+} from '@/services/familySyncService';
+import { ensureSignedInUid } from '@/services/firebaseClient';
 import { computeDashboardMetrics } from '@/services/financeCalculations';
 import {
   createEmptySnapshot,
@@ -11,6 +26,9 @@ import {
 import type {
   AppStoreSnapshot,
   ChatMessage,
+  FamilyInvitePreview,
+  FamilyMember,
+  FamilyTransaction,
   GoalItem,
   ParsedTransactionDraft,
   PaymentMethodItem,
@@ -19,6 +37,8 @@ import type {
   Transaction,
 } from '@/types/finance';
 import { formatBRL, formatSignedBRL, pluralizePt, sanitizeExternalUrl, toLocalDateISO } from '@/utils/formatters';
+
+export type FamilySyncStatus = 'idle' | 'syncing' | 'live' | 'error';
 
 interface FinanceContextValue {
   loaded: boolean;
@@ -50,6 +70,19 @@ interface FinanceContextValue {
   clearChatHistory: () => void;
   clearAllData: () => Promise<void>;
   getTransactionById: (id?: string) => Transaction | undefined;
+  currentUid: string | null;
+  familyMembers: FamilyMember[];
+  familyTransactions: FamilyTransaction[];
+  familySyncStatus: FamilySyncStatus;
+  familyError: string | null;
+  pendingInviteCode: string | null;
+  setPendingInviteCode: (code: string | null) => void;
+  previewInvite: (rawInput: string) => Promise<FamilyInvitePreview | null>;
+  createFamily: (familyName: string, memberName: string) => Promise<void>;
+  joinFamily: (inviteCode: string, memberName: string) => Promise<void>;
+  syncFamilyNow: () => Promise<void>;
+  regenerateInviteLink: () => Promise<string>;
+  leaveFamily: () => Promise<void>;
 }
 
 const FinanceContext = createContext<FinanceContextValue | null>(null);
@@ -62,13 +95,24 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
   const [loaded, setLoaded] = useState(false);
   const [snapshot, setSnapshot] = useState<AppStoreSnapshot>(() => createEmptySnapshot());
+  const snapshotRef = useRef<AppStoreSnapshot>(snapshot);
   const [period, setPeriod] = useState<PeriodFilter>('this_month');
   const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const [currentUid, setCurrentUid] = useState<string | null>(null);
+  const [familyMembers, setFamilyMembers] = useState<FamilyMember[]>([]);
+  const [familyTransactions, setFamilyTransactions] = useState<FamilyTransaction[]>([]);
+  const [familySyncStatus, setFamilySyncStatus] = useState<FamilySyncStatus>('idle');
+  const [familyError, setFamilyError] = useState<string | null>(null);
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(null);
+  const handledInviteUrlRef = useRef<string | null>(null);
+  const summarySyncMountedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     financeRepository.loadSnapshot().then((data) => {
       if (!active) return;
+      snapshotRef.current = data;
       setSnapshot(data);
       setLoaded(true);
     });
@@ -80,10 +124,142 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const persist = useCallback((updater: (prev: AppStoreSnapshot) => AppStoreSnapshot) => {
     setSnapshot((prev) => {
       const next = updater(prev);
+      snapshotRef.current = next;
       void financeRepository.saveSnapshot(next);
       return next;
     });
   }, []);
+
+  // Capture invite deep links across Web (?invite=/path), Android APK, and iOS IPA
+  const handleIncomingInviteUrl = useCallback((url?: string | null) => {
+    if (!url || handledInviteUrlRef.current === url) return;
+    const code = extractInviteCodeFromInput(url);
+    if (!code) return;
+    handledInviteUrlRef.current = url;
+    setPendingInviteCode(code);
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.history?.replaceState) {
+      try {
+        const parsed = new URL(window.location.href);
+        if (parsed.searchParams.has('invite')) {
+          parsed.searchParams.delete('invite');
+          const cleanSearch = parsed.searchParams.toString();
+          const cleanUrl = `${parsed.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${parsed.hash}`;
+          window.history.replaceState({}, '', cleanUrl);
+        }
+      } catch {
+        // Ignore history rewrite failures
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      handleIncomingInviteUrl(window.location.href);
+    } else {
+      void Linking.getInitialURL().then((url) => {
+        if (active) handleIncomingInviteUrl(url);
+      });
+    }
+    const sub = Linking.addEventListener('url', (event) => {
+      handleIncomingInviteUrl(event.url);
+    });
+    return () => {
+      active = false;
+      sub.remove();
+    };
+  }, [handleIncomingInviteUrl]);
+
+  useEffect(() => {
+    if (loaded && pendingInviteCode) {
+      router.replace('/(tabs)/familia' as never);
+    }
+  }, [loaded, pendingInviteCode]);
+
+  // Keep Firebase session + real-time listeners alive while joined to a Family
+  const activeFamilyId = snapshot.family?.familyId;
+  useEffect(() => {
+    if (!loaded || !activeFamilyId) {
+      setFamilyMembers([]);
+      setFamilyTransactions([]);
+      setFamilySyncStatus('idle');
+      return;
+    }
+
+    let active = true;
+    let unsubscribe: (() => void) | null = null;
+    setFamilySyncStatus('syncing');
+    setFamilyError(null);
+
+    const startRealtime = async () => {
+      try {
+        const uid = await ensureSignedInUid();
+        if (!active) return;
+        setCurrentUid(uid);
+
+        const currentSnap = snapshotRef.current;
+        if (currentSnap.family?.familyId === activeFamilyId) {
+          await syncMemberAndTransactions(currentSnap.family, currentSnap);
+        }
+        if (!active) return;
+
+        unsubscribe = subscribeToFamily(activeFamilyId, {
+          onMembers: (members) => {
+            if (!active) return;
+            setFamilyMembers(members);
+            setFamilySyncStatus('live');
+            setFamilyError(null);
+          },
+          onTransactions: (txs) => {
+            if (!active) return;
+            setFamilyTransactions(txs);
+            setFamilySyncStatus('live');
+          },
+          onError: (err) => {
+            if (!active) return;
+            setFamilySyncStatus('error');
+            setFamilyError(err.message || 'Erro ao sincronizar com a família.');
+          },
+        });
+      } catch (err) {
+        if (!active) return;
+        setFamilySyncStatus('error');
+        setFamilyError(err instanceof Error ? err.message : 'Falha na conexão com o Firebase.');
+      }
+    };
+
+    void startRealtime();
+
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [loaded, activeFamilyId]);
+
+  // Mirror profile, limits, goals, and recurring totals whenever changed while in a Family
+  useEffect(() => {
+    if (!loaded || !snapshot.family) {
+      summarySyncMountedRef.current = false;
+      return;
+    }
+    if (!summarySyncMountedRef.current) {
+      summarySyncMountedRef.current = true;
+      return;
+    }
+    const timer = setTimeout(() => {
+      const currentSnap = snapshotRef.current;
+      if (!currentSnap.family) return;
+      void syncMemberSummaryOnly(currentSnap.family, currentSnap).catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [
+    loaded,
+    snapshot.family,
+    snapshot.preferences.userName,
+    snapshot.preferences.monthlyLimit,
+    snapshot.goals,
+    snapshot.recurringItems,
+  ]);
 
   const palette = useMemo(() => {
     const isDark = snapshot.preferences.darkMode || (systemScheme === 'dark' && !snapshot.preferences.seeded);
@@ -111,6 +287,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         preferences: { ...prev.preferences, userName: trimmed },
       }));
+      const fam = snapshotRef.current.family;
+      if (fam) {
+        const updatedSnap: AppStoreSnapshot = {
+          ...snapshotRef.current,
+          preferences: { ...snapshotRef.current.preferences, userName: trimmed },
+        };
+        void syncMemberAndTransactions(fam, updatedSnap).catch(() => {});
+      }
     },
     [persist],
   );
@@ -138,6 +322,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         transactions: [created, ...prev.transactions],
       }));
+      const fam = snapshotRef.current.family;
+      if (fam) {
+        void upsertSyncedTransaction(
+          fam.familyId,
+          snapshotRef.current.preferences.userName,
+          created,
+        ).catch(() => {});
+      }
       return created;
     },
     [persist],
@@ -145,17 +337,33 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const updateTransaction = useCallback(
     (id: string, patch: Partial<Transaction>) => {
+      const existing = snapshotRef.current.transactions.find((tx) => tx.id === id);
+      const nextUrl =
+        existing && patch.productUrl === undefined
+          ? existing.productUrl
+          : sanitizeExternalUrl(patch.productUrl);
+      const optimisticUpdated = existing ? { ...existing, ...patch, productUrl: nextUrl } : null;
+
       persist((prev) => ({
         ...prev,
         transactions: prev.transactions.map((tx) => {
           if (tx.id !== id) return tx;
-          const nextUrl =
+          const resolvedUrl =
             patch.productUrl === undefined
               ? tx.productUrl
               : sanitizeExternalUrl(patch.productUrl);
-          return { ...tx, ...patch, productUrl: nextUrl };
+          return { ...tx, ...patch, productUrl: resolvedUrl };
         }),
       }));
+
+      const fam = snapshotRef.current.family;
+      if (fam && optimisticUpdated) {
+        void upsertSyncedTransaction(
+          fam.familyId,
+          snapshotRef.current.preferences.userName,
+          optimisticUpdated,
+        ).catch(() => {});
+      }
     },
     [persist],
   );
@@ -169,6 +377,10 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           m.transactionId === id ? { ...m, transactionId: undefined } : m,
         ),
       }));
+      const fam = snapshotRef.current.family;
+      if (fam) {
+        void deleteSyncedTransactionByLocalId(fam.familyId, id).catch(() => {});
+      }
     },
     [persist],
   );
@@ -268,6 +480,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
               },
             ],
           }));
+          const fam = snapshotRef.current.family;
+          if (fam) {
+            void upsertSyncedTransaction(
+              fam.familyId,
+              snapshotRef.current.preferences.userName,
+              { ...recentTx, productUrl: parsed.productUrl },
+            ).catch(() => {});
+          }
           return {};
         }
         assistantMsg = {
@@ -409,6 +629,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         chatMessages: [...prev.chatMessages, userMsg, assistantMsg],
       }));
 
+      if (createdTx && snapshotRef.current.family) {
+        void upsertSyncedTransaction(
+          snapshotRef.current.family.familyId,
+          snapshotRef.current.preferences.userName,
+          createdTx,
+        ).catch(() => {});
+      }
+
       return { createdTx };
     },
     [persist, snapshot.chatMessages, snapshot.preferences.monthlyLimit, snapshot.transactions],
@@ -538,9 +766,137 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   }, [persist]);
 
   const clearAllData = useCallback(async () => {
+    const fam = snapshotRef.current.family;
+    if (fam) {
+      await leaveFamilyInCloud(fam.familyId).catch(() => {});
+    }
     const clean = await financeRepository.clearAll();
+    snapshotRef.current = clean;
     setSnapshot(clean);
+    setFamilyMembers([]);
+    setFamilyTransactions([]);
+    setFamilySyncStatus('idle');
+    setFamilyError(null);
   }, []);
+
+  const previewInvite = useCallback(async (rawInput: string) => {
+    const code = extractInviteCodeFromInput(rawInput);
+    if (!code) {
+      throw new Error('Link ou código de convite inválido.');
+    }
+    return fetchInvitePreview(code);
+  }, []);
+
+  const createFamily = useCallback(
+    async (familyName: string, memberName: string) => {
+      const cleanMember = memberName.trim() || snapshotRef.current.preferences.userName || 'Você';
+      setFamilySyncStatus('syncing');
+      setFamilyError(null);
+      try {
+        const nextSnap: AppStoreSnapshot = {
+          ...snapshotRef.current,
+          preferences: { ...snapshotRef.current.preferences, userName: cleanMember },
+        };
+        const { membership, uid } = await createFamilyInCloud({
+          familyName,
+          memberName: cleanMember,
+          snapshot: nextSnap,
+        });
+        setCurrentUid(uid);
+        persist((prev) => ({
+          ...prev,
+          preferences: { ...prev.preferences, userName: cleanMember },
+          family: membership,
+        }));
+      } catch (err) {
+        setFamilySyncStatus('error');
+        const msg = err instanceof Error ? err.message : 'Não foi possível criar a família.';
+        setFamilyError(msg);
+        throw err;
+      }
+    },
+    [persist],
+  );
+
+  const joinFamily = useCallback(
+    async (inviteCode: string, memberName: string) => {
+      const cleanCode = extractInviteCodeFromInput(inviteCode) ?? inviteCode.trim();
+      const cleanMember = memberName.trim() || snapshotRef.current.preferences.userName || 'Você';
+      setFamilySyncStatus('syncing');
+      setFamilyError(null);
+      try {
+        const nextSnap: AppStoreSnapshot = {
+          ...snapshotRef.current,
+          preferences: { ...snapshotRef.current.preferences, userName: cleanMember },
+        };
+        const { membership, uid } = await joinFamilyByInvite({
+          inviteCode: cleanCode,
+          memberName: cleanMember,
+          snapshot: nextSnap,
+        });
+        setCurrentUid(uid);
+        setPendingInviteCode(null);
+        persist((prev) => ({
+          ...prev,
+          preferences: { ...prev.preferences, userName: cleanMember },
+          family: membership,
+        }));
+      } catch (err) {
+        setFamilySyncStatus('error');
+        const msg = err instanceof Error ? err.message : 'Não foi possível entrar na família.';
+        setFamilyError(msg);
+        throw err;
+      }
+    },
+    [persist],
+  );
+
+  const syncFamilyNow = useCallback(async () => {
+    const fam = snapshotRef.current.family;
+    if (!fam) return;
+    setFamilySyncStatus('syncing');
+    setFamilyError(null);
+    try {
+      await syncMemberAndTransactions(fam, snapshotRef.current);
+      setFamilySyncStatus('live');
+    } catch (err) {
+      setFamilySyncStatus('error');
+      setFamilyError(err instanceof Error ? err.message : 'Erro ao sincronizar agora.');
+    }
+  }, []);
+
+  const regenerateInviteLink = useCallback(async (): Promise<string> => {
+    const fam = snapshotRef.current.family;
+    if (!fam) {
+      throw new Error('Você ainda não participa de uma família.');
+    }
+    const newCode = await regenerateFamilyInviteInCloud(
+      fam,
+      snapshotRef.current.preferences.userName,
+    );
+    persist((prev) =>
+      prev.family
+        ? { ...prev, family: { ...prev.family, inviteCode: newCode } }
+        : prev,
+    );
+    return newCode;
+  }, [persist]);
+
+  const leaveFamily = useCallback(async () => {
+    const fam = snapshotRef.current.family;
+    if (fam) {
+      await leaveFamilyInCloud(fam.familyId).catch(() => {});
+    }
+    // Preserve all personal local transactions, goals, recurringItems, and chatMessages
+    persist((prev) => ({
+      ...prev,
+      family: undefined,
+    }));
+    setFamilyMembers([]);
+    setFamilyTransactions([]);
+    setFamilySyncStatus('idle');
+    setFamilyError(null);
+  }, [persist]);
 
   const getTransactionById = useCallback(
     (id?: string) => (id ? snapshot.transactions.find((t) => t.id === id) : undefined),
@@ -578,6 +934,19 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       clearChatHistory,
       clearAllData,
       getTransactionById,
+      currentUid,
+      familyMembers,
+      familyTransactions,
+      familySyncStatus,
+      familyError,
+      pendingInviteCode,
+      setPendingInviteCode,
+      previewInvite,
+      createFamily,
+      joinFamily,
+      syncFamilyNow,
+      regenerateInviteLink,
+      leaveFamily,
     }),
     [
       loaded,
@@ -608,6 +977,18 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       clearChatHistory,
       clearAllData,
       getTransactionById,
+      currentUid,
+      familyMembers,
+      familyTransactions,
+      familySyncStatus,
+      familyError,
+      pendingInviteCode,
+      previewInvite,
+      createFamily,
+      joinFamily,
+      syncFamilyNow,
+      regenerateInviteLink,
+      leaveFamily,
     ],
   );
 

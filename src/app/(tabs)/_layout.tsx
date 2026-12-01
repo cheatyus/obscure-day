@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { BarChart2, History, LayoutGrid, MessageCircle } from 'lucide-react-native';
+import { BarChart2, History, LayoutGrid, MessageCircle, Users } from 'lucide-react-native';
 import React from 'react';
 import { Platform, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -66,6 +66,15 @@ export default function TabsLayout() {
           title: 'Análises',
           tabBarIcon: ({ color }) => (
             <BarChart2 size={20} color={color} strokeWidth={2} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="familia"
+        options={{
+          title: 'Família',
+          tabBarIcon: ({ color }) => (
+            <Users size={20} color={color} strokeWidth={2} />
           ),
         }}
       />

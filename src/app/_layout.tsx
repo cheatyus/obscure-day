@@ -45,6 +45,7 @@ function RootNavigator() {
         <Stack.Screen name="pagamentos" />
         <Stack.Screen name="conta" />
         <Stack.Screen name="ajuda" />
+        <Stack.Screen name="invite/[code]" />
       </Stack>
       <AppDrawer />
     </>
