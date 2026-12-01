@@ -1,9 +1,11 @@
 import * as Haptics from 'expo-haptics';
 import { Eraser, Check, ExternalLink, Link2, Pencil, RotateCcw, Send, X } from 'lucide-react-native';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
+  type LayoutChangeEvent,
   Linking,
   Platform,
   ScrollView,
@@ -13,12 +15,14 @@ import {
   View,
 } from 'react-native';
 import Animated, { Easing, FadeInDown, FadeOutDown } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FAMILY_GREEN_FILL, getFamilyGreenInk } from '@/components/family/familyTheme';
 import { PressableScale } from '@/components/PressableScale';
 import { TransactionEditModal } from '@/components/TransactionEditModal';
-import { FontFamily, Radii } from '@/constants/theme';
+import { FontFamily, getTabBarHeight, Radii } from '@/constants/theme';
 import { useFinance } from '@/context/FinanceContext';
 import { getCategoryMeta } from '@/data/categories';
+import { useAndroidKeyboardPadding } from '@/hooks/useAndroidKeyboardPadding';
 import type { FamilyDashboardMetrics } from '@/services/familyCalculations';
 import type { ChatMessage, Transaction } from '@/types/finance';
 import {
@@ -44,12 +48,14 @@ interface FamilyChatViewProps {
   scopeMemberUid: string | 'all';
   activeScopeName: string;
   familyMetrics: FamilyDashboardMetrics;
+  iosKeyboardVerticalOffset?: number;
 }
 
 export function FamilyChatView({
   scopeMemberUid,
   activeScopeName,
   familyMetrics,
+  iosKeyboardVerticalOffset = 0,
 }: FamilyChatViewProps) {
   const {
     palette,
@@ -60,6 +66,10 @@ export function FamilyChatView({
     clearFamilyChatHistory,
   } = useFinance();
   const greenInk = getFamilyGreenInk(palette);
+  const insets = useSafeAreaInsets();
+  const tabBarHeight = getTabBarHeight(insets.bottom, Platform.OS === 'web');
+  const { androidBottomPadding, onContainerLayout, keyboardVisible } =
+    useAndroidKeyboardPadding(tabBarHeight);
 
   const [inputText, setInputText] = useState('');
   const [linkFieldOpen, setLinkFieldOpen] = useState(false);
@@ -68,7 +78,11 @@ export function FamilyChatView({
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [nativeHeight, setNativeHeight] = useState(0);
+  const [webKeyboardPadding, setWebKeyboardPadding] = useState(0);
+  const [compactWebViewport, setCompactWebViewport] = useState(false);
   const listRef = useRef<FlatList<ChatMessage>>(null);
+  const containerRef = useRef<React.ComponentRef<typeof View>>(null);
 
   const messages = snapshot.familyChatMessages ?? [];
 
@@ -78,11 +92,78 @@ export function FamilyChatView({
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  const scrollToEnd = () => {
+  const scrollToEnd = useCallback(() => {
     setTimeout(() => {
       listRef.current?.scrollToEnd({ animated: true });
     }, 60);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (keyboardVisible) {
+      scrollToEnd();
+    }
+  }, [keyboardVisible, scrollToEnd]);
+
+  // Keep composer visible above the virtual keyboard in iOS Safari / mobile browsers that do not shrink 100dvh
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+
+    const syncWebViewport = () => {
+      const vv = window.visualViewport;
+      const vHeight = vv ? vv.height : window.innerHeight;
+      setCompactWebViewport(vHeight > 0 && vHeight < 520);
+
+      if (!vv || !containerRef.current) {
+        setWebKeyboardPadding(0);
+        return;
+      }
+      const unzoomed = (vv.scale ?? 1) <= 1.05;
+      const keyboardOverlaid = unzoomed && vv.height < window.innerHeight - 90;
+      if (!keyboardOverlaid) {
+        setWebKeyboardPadding(0);
+        return;
+      }
+      const node = containerRef.current as unknown as {
+        getBoundingClientRect?: () => { bottom: number };
+      };
+      const rect = node.getBoundingClientRect?.();
+      if (!rect) {
+        setWebKeyboardPadding(0);
+        return;
+      }
+      const visibleBottom = vv.offsetTop + vv.height;
+      const overlap = Math.max(0, Math.round(rect.bottom - visibleBottom));
+      setWebKeyboardPadding(overlap);
+    };
+
+    syncWebViewport();
+    const vv = window.visualViewport;
+    window.addEventListener('resize', syncWebViewport);
+    vv?.addEventListener('resize', syncWebViewport);
+    vv?.addEventListener('scroll', syncWebViewport);
+    return () => {
+      window.removeEventListener('resize', syncWebViewport);
+      vv?.removeEventListener('resize', syncWebViewport);
+      vv?.removeEventListener('scroll', syncWebViewport);
+    };
+  }, []);
+
+  // Dismiss native keyboard cleanly if user taps outside before leaving
+  useEffect(() => {
+    return () => {
+      if (Platform.OS !== 'web') {
+        Keyboard.dismiss();
+      }
+    };
+  }, []);
+
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      setNativeHeight(event.nativeEvent.layout.height);
+      onContainerLayout(event);
+    },
+    [onContainerLayout],
+  );
 
   const handleSend = (overrideText?: string) => {
     const textToSend = (overrideText ?? inputText).trim();
@@ -299,174 +380,204 @@ export function FamilyChatView({
     );
   };
 
+  const isCompactNativeKeyboard =
+    Platform.OS !== 'web' &&
+    keyboardVisible &&
+    nativeHeight > 0 &&
+    nativeHeight - androidBottomPadding < 250;
+  const showSuggestions = !(Platform.OS === 'web' ? compactWebViewport : isCompactNativeKeyboard);
+  const bottomKeyboardPadding =
+    Platform.OS === 'android'
+      ? androidBottomPadding
+      : Platform.OS === 'web'
+        ? webKeyboardPadding
+        : 0;
+
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      {/* Suggestions Strip + Clear action */}
-      <View
+    <View ref={containerRef} onLayout={handleLayout} style={styles.container}>
+      <KeyboardAvoidingView
         style={[
-          styles.suggestionsWrap,
-          { backgroundColor: palette.bgSurface, borderBottomColor: palette.borderSubtle },
-        ]}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.suggestionsContent}>
-          <PressableScale
-            onPress={clearFamilyChatHistory}
-            accessibilityLabel="Limpar chat da família"
+          styles.container,
+          bottomKeyboardPadding > 0 ? { paddingBottom: bottomKeyboardPadding } : null,
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? iosKeyboardVerticalOffset : 0}>
+        {/* Suggestions Strip + Clear action */}
+        {showSuggestions ? (
+          <View
             style={[
-              styles.clearBtn,
-              { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+              styles.suggestionsWrap,
+              { backgroundColor: palette.bgSurface, borderBottomColor: palette.borderSubtle },
             ]}>
-            <Eraser size={13} color={palette.textSecondary} />
-            <Text style={[styles.clearLabel, { color: palette.textSecondary }]}>Limpar</Text>
-          </PressableScale>
-          {FAMILY_QUICK_PROMPTS.map((prompt) => (
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.suggestionsContent}>
+              <PressableScale
+                onPress={clearFamilyChatHistory}
+                accessibilityLabel="Limpar chat da família"
+                style={[
+                  styles.clearBtn,
+                  { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+                ]}>
+                <Eraser size={13} color={palette.textSecondary} />
+                <Text style={[styles.clearLabel, { color: palette.textSecondary }]}>Limpar</Text>
+              </PressableScale>
+              {FAMILY_QUICK_PROMPTS.map((prompt) => (
+                <PressableScale
+                  key={prompt}
+                  onPress={() => handleSend(prompt)}
+                  style={[
+                    styles.suggestionChip,
+                    { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+                  ]}>
+                  <Text style={[styles.suggestionText, { color: palette.textPrimary }]}>
+                    {prompt}
+                  </Text>
+                </PressableScale>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
+
+        {/* Message List */}
+        <FlatList
+          ref={listRef}
+          style={styles.messageList}
+          data={messages}
+          keyExtractor={(item) => item.id}
+          renderItem={renderMessage}
+          contentContainerStyle={styles.chatList}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
+        />
+
+        {/* Toast Overlay */}
+        {toastMsg ? (
+          <Animated.View
+            entering={TOAST_ENTER}
+            exiting={TOAST_EXIT}
+            pointerEvents="none"
+            style={[
+              styles.toast,
+              {
+                backgroundColor: palette.mode === 'dark' ? palette.bgElevated : '#142617',
+                bottom: linkFieldOpen ? 124 : 78,
+              },
+            ]}>
+            <Check size={14} color="#FFFFFF" strokeWidth={2.5} />
+            <Text style={styles.toastText}>{toastMsg}</Text>
+          </Animated.View>
+        ) : null}
+
+        {/* Optional Product Link Bar */}
+        {linkFieldOpen ? (
+          <View
+            style={[
+              styles.optionalLinkBar,
+              { backgroundColor: palette.bgSurface, borderTopColor: palette.borderSubtle },
+            ]}>
+            <Link2 size={15} color={greenInk} />
+            <TextInput
+              value={optionalLink}
+              onChangeText={setOptionalLink}
+              onFocus={scrollToEnd}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              placeholder="Link do produto (opcional) — ex: https://shopee.com.br/..."
+              placeholderTextColor={palette.textMuted}
+              style={[styles.optionalLinkInput, { color: palette.textPrimary }]}
+            />
             <PressableScale
-              key={prompt}
-              onPress={() => handleSend(prompt)}
-              style={[
-                styles.suggestionChip,
-                { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
-              ]}>
-              <Text style={[styles.suggestionText, { color: palette.textPrimary }]}>
-                {prompt}
-              </Text>
+              onPress={() => {
+                setOptionalLink('');
+                setLinkFieldOpen(false);
+              }}
+              hitSlop={8}>
+              <X size={16} color={palette.textSecondary} />
             </PressableScale>
-          ))}
-        </ScrollView>
-      </View>
+          </View>
+        ) : null}
 
-      {/* Message List */}
-      <FlatList
-        ref={listRef}
-        data={messages}
-        keyExtractor={(item) => item.id}
-        renderItem={renderMessage}
-        contentContainerStyle={styles.chatList}
-        showsVerticalScrollIndicator={false}
-        onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
-      />
-
-      {/* Toast Overlay */}
-      {toastMsg ? (
-        <Animated.View
-          entering={TOAST_ENTER}
-          exiting={TOAST_EXIT}
-          pointerEvents="none"
-          style={[
-            styles.toast,
-            {
-              backgroundColor: palette.mode === 'dark' ? palette.bgElevated : '#142617',
-              bottom: linkFieldOpen ? 124 : 78,
-            },
-          ]}>
-          <Check size={14} color="#FFFFFF" strokeWidth={2.5} />
-          <Text style={styles.toastText}>{toastMsg}</Text>
-        </Animated.View>
-      ) : null}
-
-      {/* Optional Product Link Bar */}
-      {linkFieldOpen ? (
+        {/* Composer */}
         <View
           style={[
-            styles.optionalLinkBar,
+            styles.composer,
             { backgroundColor: palette.bgSurface, borderTopColor: palette.borderSubtle },
           ]}>
-          <Link2 size={15} color={greenInk} />
-          <TextInput
-            value={optionalLink}
-            onChangeText={setOptionalLink}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            placeholder="Link do produto (opcional) — ex: https://shopee.com.br/..."
-            placeholderTextColor={palette.textMuted}
-            style={[styles.optionalLinkInput, { color: palette.textPrimary }]}
-          />
-          <PressableScale
-            onPress={() => {
-              setOptionalLink('');
-              setLinkFieldOpen(false);
-            }}
-            hitSlop={8}>
-            <X size={16} color={palette.textSecondary} />
-          </PressableScale>
-        </View>
-      ) : null}
-
-      {/* Composer */}
-      <View
-        style={[
-          styles.composer,
-          { backgroundColor: palette.bgSurface, borderTopColor: palette.borderSubtle },
-        ]}>
-        <View
-          style={[
-            styles.inputPill,
-            {
-              backgroundColor: palette.bgCanvas,
-              borderColor: composerFocused ? palette.borderStrong : palette.borderSubtle,
-            },
-          ]}>
-          <TextInput
-            value={inputText}
-            onChangeText={setInputText}
-            onFocus={() => setComposerFocused(true)}
-            onBlur={() => setComposerFocused(false)}
-            onSubmitEditing={() => handleSend()}
-            returnKeyType="send"
-            placeholder="Ex: comprei pizza 85 ou qual nosso saldo?"
-            placeholderTextColor={palette.textMuted}
-            style={[styles.input, { color: palette.textPrimary }]}
-          />
-          <PressableScale
-            onPress={() => setLinkFieldOpen((v) => !v)}
-            accessibilityLabel="Anexar link do produto (opcional)"
+          <View
             style={[
-              styles.linkToggleBtn,
-              linkFieldOpen && { backgroundColor: palette.brandGreenSoft },
+              styles.inputPill,
+              {
+                backgroundColor: palette.bgCanvas,
+                borderColor: composerFocused ? palette.borderStrong : palette.borderSubtle,
+              },
             ]}>
-            <Link2
+            <TextInput
+              value={inputText}
+              onChangeText={setInputText}
+              onFocus={() => {
+                setComposerFocused(true);
+                scrollToEnd();
+              }}
+              onBlur={() => setComposerFocused(false)}
+              onSubmitEditing={() => handleSend()}
+              returnKeyType="send"
+              placeholder="Ex: comprei pizza 85 ou qual nosso saldo?"
+              placeholderTextColor={palette.textMuted}
+              style={[styles.input, { color: palette.textPrimary }]}
+            />
+            <PressableScale
+              onPress={() => setLinkFieldOpen((v) => !v)}
+              accessibilityLabel="Anexar link do produto (opcional)"
+              style={[
+                styles.linkToggleBtn,
+                linkFieldOpen && { backgroundColor: palette.brandGreenSoft },
+              ]}>
+              <Link2
+                size={18}
+                color={linkFieldOpen ? greenInk : palette.textSecondary}
+                strokeWidth={2}
+              />
+            </PressableScale>
+          </View>
+
+          <PressableScale
+            onPress={() => handleSend()}
+            disabled={!inputText.trim()}
+            dimOnDisabled={false}
+            accessibilityLabel="Enviar mensagem no chat da família"
+            style={[
+              styles.sendBtn,
+              {
+                backgroundColor: inputText.trim() ? FAMILY_GREEN_FILL : palette.bgSubtle,
+              },
+            ]}>
+            <Send
               size={18}
-              color={linkFieldOpen ? greenInk : palette.textSecondary}
-              strokeWidth={2}
+              color={inputText.trim() ? '#FFFFFF' : palette.textMuted}
+              strokeWidth={2.2}
             />
           </PressableScale>
         </View>
 
-        <PressableScale
-          onPress={() => handleSend()}
-          disabled={!inputText.trim()}
-          dimOnDisabled={false}
-          accessibilityLabel="Enviar mensagem no chat da família"
-          style={[
-            styles.sendBtn,
-            {
-              backgroundColor: inputText.trim() ? FAMILY_GREEN_FILL : palette.bgSubtle,
-            },
-          ]}>
-          <Send
-            size={18}
-            color={inputText.trim() ? '#FFFFFF' : palette.textMuted}
-            strokeWidth={2.2}
-          />
-        </PressableScale>
-      </View>
-
-      <TransactionEditModal
-        visible={modalVisible}
-        transaction={editingTx}
-        onClose={() => setModalVisible(false)}
-      />
-    </KeyboardAvoidingView>
+        <TransactionEditModal
+          visible={modalVisible}
+          transaction={editingTx}
+          onClose={() => setModalVisible(false)}
+        />
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
+  container: { flex: 1, minHeight: 0 },
+  messageList: { flex: 1, minHeight: 0 },
   clearBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -477,7 +588,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   clearLabel: { fontFamily: FontFamily.semiBold, fontSize: 11 },
-  suggestionsWrap: { borderBottomWidth: 1, paddingVertical: 8 },
+  suggestionsWrap: { borderBottomWidth: 1, paddingVertical: 8, flexShrink: 0 },
   suggestionsContent: { paddingHorizontal: 14, gap: 8 },
   suggestionChip: {
     borderWidth: 1,
@@ -590,8 +701,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderTopWidth: 1,
+    flexShrink: 0,
   },
-  optionalLinkInput: { flex: 1, minWidth: 0, fontFamily: FontFamily.medium, fontSize: 16, paddingVertical: 4 },
+  optionalLinkInput: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: FontFamily.medium,
+    fontSize: 16,
+    paddingVertical: 4,
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as object) : {}),
+  },
   composer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -599,9 +718,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderTopWidth: 1,
+    flexShrink: 0,
   },
   inputPill: {
     flex: 1,
+    minWidth: 0,
     minHeight: 44,
     borderRadius: Radii.pill,
     borderWidth: 1,
@@ -611,7 +732,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  input: { flex: 1, minWidth: 0, fontFamily: FontFamily.medium, fontSize: 16, paddingVertical: 8 },
+  input: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: FontFamily.medium,
+    fontSize: 16,
+    paddingVertical: 8,
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', outlineWidth: 0 } as object) : {}),
+  },
   linkToggleBtn: {
     width: 34,
     height: 34,

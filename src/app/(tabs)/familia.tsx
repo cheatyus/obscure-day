@@ -138,6 +138,24 @@ export default function FamiliaScreen() {
   const [modalDefaultType, setModalDefaultType] = useState<TransactionType>('expense');
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [viewingPartnerTx, setViewingPartnerTx] = useState<FamilyTransaction | null>(null);
+  const [chatTopOffset, setChatTopOffset] = useState(0);
+  const [compactWebChat, setCompactWebChat] = useState(false);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const syncCompact = () => {
+      const vh = window.visualViewport?.height ?? window.innerHeight;
+      setCompactWebChat(vh > 0 && vh < 520);
+    };
+    syncCompact();
+    const vv = window.visualViewport;
+    window.addEventListener('resize', syncCompact);
+    vv?.addEventListener('resize', syncCompact);
+    return () => {
+      window.removeEventListener('resize', syncCompact);
+      vv?.removeEventListener('resize', syncCompact);
+    };
+  }, []);
 
   useEffect(() => {
     setMemberNameDraft((prev) =>
@@ -388,6 +406,8 @@ export default function FamiliaScreen() {
 
   const renderFamilyTopShell = () => {
     if (!family) return null;
+    const hideContextForWebKeyboard =
+      Platform.OS === 'web' && activeSection === 'chat' && compactWebChat;
     return (
       <View
         style={[
@@ -395,62 +415,64 @@ export default function FamiliaScreen() {
           { backgroundColor: palette.bgSurface, borderBottomColor: palette.borderSubtle },
         ]}>
         {/* Context Row: Member Picker + Period Picker */}
-        <View style={styles.contextRow}>
-          <PressableScale
-            onPress={() => setMemberPickerOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel={`Alternar membro: ${activeScopeName}`}
-            containerStyle={styles.memberPillOuter}
-            style={[
-              styles.contextPill,
-              styles.memberPillInner,
-              { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
-            ]}>
-            <View style={[styles.statusDot, { backgroundColor: syncDotColor }]} />
-            {selectedMemberUid === 'all' ? (
-              <Users size={14} color={greenInk} strokeWidth={2.2} />
-            ) : (
-              <View style={[styles.memberDotSmall, { backgroundColor: selectedMemberColor }]} />
-            )}
-            <Text style={[styles.memberPillText, { color: palette.textPrimary }]} numberOfLines={1}>
-              {activeScopeName}
-            </Text>
-            <ChevronDown size={14} color={palette.textSecondary} />
-          </PressableScale>
+        {!hideContextForWebKeyboard ? (
+          <View style={styles.contextRow}>
+            <PressableScale
+              onPress={() => setMemberPickerOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel={`Alternar membro: ${activeScopeName}`}
+              containerStyle={styles.memberPillOuter}
+              style={[
+                styles.contextPill,
+                styles.memberPillInner,
+                { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+              ]}>
+              <View style={[styles.statusDot, { backgroundColor: syncDotColor }]} />
+              {selectedMemberUid === 'all' ? (
+                <Users size={14} color={greenInk} strokeWidth={2.2} />
+              ) : (
+                <View style={[styles.memberDotSmall, { backgroundColor: selectedMemberColor }]} />
+              )}
+              <Text style={[styles.memberPillText, { color: palette.textPrimary }]} numberOfLines={1}>
+                {activeScopeName}
+              </Text>
+              <ChevronDown size={14} color={palette.textSecondary} />
+            </PressableScale>
 
-          {activeSection === 'overview' || activeSection === 'analytics' ? (
-            <PressableScale
-              onPress={() => setPeriodModalOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel={`Filtrar período: ${PERIOD_LABELS[period]}`}
-              containerStyle={styles.rightPillOuter}
-              style={[
-                styles.contextPill,
-                { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
-              ]}>
-              <Calendar size={14} color={palette.textSecondary} strokeWidth={2} />
-              <Text style={[styles.contextPillText, { color: palette.textPrimary }]} numberOfLines={1}>
-                {PERIOD_LABELS[period]}
-              </Text>
-              <ChevronDown size={14} color={palette.textSecondary} />
-            </PressableScale>
-          ) : isExtraSection ? (
-            <PressableScale
-              onPress={() => setMoreModalOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel="Alternar módulo da família"
-              containerStyle={styles.rightPillOuter}
-              style={[
-                styles.contextPill,
-                { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
-              ]}>
-              <Text style={[styles.contextPillText, { color: palette.textSecondary }]} numberOfLines={1}>
-                Módulos
-              </Text>
-              <ChevronDown size={14} color={palette.textSecondary} />
-            </PressableScale>
-          ) : null}
-        </View>
+            {activeSection === 'overview' || activeSection === 'analytics' ? (
+              <PressableScale
+                onPress={() => setPeriodModalOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Filtrar período: ${PERIOD_LABELS[period]}`}
+                containerStyle={styles.rightPillOuter}
+                style={[
+                  styles.contextPill,
+                  { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+                ]}>
+                <Calendar size={14} color={palette.textSecondary} strokeWidth={2} />
+                <Text style={[styles.contextPillText, { color: palette.textPrimary }]} numberOfLines={1}>
+                  {PERIOD_LABELS[period]}
+                </Text>
+                <ChevronDown size={14} color={palette.textSecondary} />
+              </PressableScale>
+            ) : isExtraSection ? (
+              <PressableScale
+                onPress={() => setMoreModalOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Alternar módulo da família"
+                containerStyle={styles.rightPillOuter}
+                style={[
+                  styles.contextPill,
+                  { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+                ]}>
+                <Text style={[styles.contextPillText, { color: palette.textSecondary }]} numberOfLines={1}>
+                  Módulos
+                </Text>
+                <ChevronDown size={14} color={palette.textSecondary} />
+              </PressableScale>
+            ) : null}
+          </View>
+        ) : null}
 
         {/* Sub-page header when inside Fixos/Metas/Categorias/Parcelamentos, otherwise clean 5-slot underline bar */}
         {isExtraSection ? (
@@ -479,37 +501,44 @@ export default function FamiliaScreen() {
 
   return (
     <View style={[styles.screen, { backgroundColor: palette.bgCanvas }]}>
-      <AppHeader
-        title="Família"
-        rightSlot={
-          family ? (
-            <View style={styles.headerRightGroup}>
-              <PressableScale
-                onPress={() => setInviteModalOpen(true)}
-                accessibilityLabel="Convite e membros da família"
-                style={[
-                  styles.headerIconBtn,
-                  { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
-                ]}>
-                <UserPlus size={19} color={palette.textPrimary} strokeWidth={2} />
-              </PressableScale>
-              <PressableScale
-                onPress={() => openNewTx('expense')}
-                accessibilityLabel="Adicionar lançamento"
-                style={[styles.headerPlusBtn, { backgroundColor: FAMILY_GREEN_FILL }]}>
-                <Plus size={20} color="#FFFFFF" strokeWidth={2.3} />
-              </PressableScale>
-            </View>
-          ) : undefined
-        }
-      />
+      <View
+        style={styles.topHeaderArea}
+        onLayout={(event) => {
+          const h = Math.round(event.nativeEvent.layout.height);
+          setChatTopOffset((prev) => (prev === h ? prev : h));
+        }}>
+        <AppHeader
+          title="Família"
+          rightSlot={
+            family ? (
+              <View style={styles.headerRightGroup}>
+                <PressableScale
+                  onPress={() => setInviteModalOpen(true)}
+                  accessibilityLabel="Convite e membros da família"
+                  style={[
+                    styles.headerIconBtn,
+                    { backgroundColor: palette.bgCanvas, borderColor: palette.borderSubtle },
+                  ]}>
+                  <UserPlus size={19} color={palette.textPrimary} strokeWidth={2} />
+                </PressableScale>
+                <PressableScale
+                  onPress={() => openNewTx('expense')}
+                  accessibilityLabel="Adicionar lançamento"
+                  style={[styles.headerPlusBtn, { backgroundColor: FAMILY_GREEN_FILL }]}>
+                  <Plus size={20} color="#FFFFFF" strokeWidth={2.3} />
+                </PressableScale>
+              </View>
+            ) : undefined
+          }
+        />
 
-      {family ? renderFamilyTopShell() : null}
+        {family ? renderFamilyTopShell() : null}
+      </View>
 
       {family && activeSection === 'chat' ? (
         <View style={styles.chatBodyWrap}>
           {noticeText ? (
-            <View style={styles.chatNoticeWrap}>
+            <View pointerEvents="none" style={styles.chatNoticeWrap}>
               <View
                 style={[
                   styles.banner,
@@ -526,6 +555,7 @@ export default function FamiliaScreen() {
             scopeMemberUid={selectedMemberUid}
             activeScopeName={activeScopeName}
             familyMetrics={familyMetrics}
+            iosKeyboardVerticalOffset={chatTopOffset}
           />
         </View>
       ) : (
@@ -1060,7 +1090,8 @@ export default function FamiliaScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
+  screen: { flex: 1, minHeight: 0 },
+  topHeaderArea: { flexShrink: 0 },
   headerRightGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headerIconBtn: {
     width: 44,
@@ -1135,8 +1166,14 @@ const styles = StyleSheet.create({
     paddingBottom: 28,
     alignItems: 'center',
   },
-  chatBodyWrap: { flex: 1 },
-  chatNoticeWrap: { paddingHorizontal: 16, paddingTop: 10 },
+  chatBodyWrap: { flex: 1, minHeight: 0 },
+  chatNoticeWrap: {
+    position: 'absolute',
+    top: 10,
+    left: 16,
+    right: 16,
+    zIndex: 20,
+  },
   maxCol: { width: '100%', maxWidth: 520, gap: 14 },
   banner: {
     flexDirection: 'row',

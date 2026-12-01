@@ -13,15 +13,18 @@ export function useAndroidKeyboardPadding(tabBarHeight = 0) {
   const [imeHeight, setImeHeight] = useState(0);
   const [layoutHeight, setLayoutHeight] = useState(0);
   const closedFullHeightRef = useRef(0);
+  const keyboardVisibleRef = useRef(false);
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
 
     const showSub = Keyboard.addListener('keyboardDidShow', (event) => {
+      keyboardVisibleRef.current = true;
       setKeyboardVisible(true);
       setImeHeight(event.endCoordinates?.height ?? 0);
     });
     const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+      keyboardVisibleRef.current = false;
       setKeyboardVisible(false);
       setImeHeight(0);
     });
@@ -37,7 +40,7 @@ export function useAndroidKeyboardPadding(tabBarHeight = 0) {
       if (Platform.OS !== 'android') return;
       const height = event.nativeEvent.layout.height;
       setLayoutHeight(height);
-      if (!keyboardVisible && height > 0) {
+      if (!keyboardVisible && !keyboardVisibleRef.current && height > 0) {
         closedFullHeightRef.current = height + tabBarHeight;
       }
     },
